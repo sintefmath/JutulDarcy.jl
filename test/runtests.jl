@@ -207,6 +207,10 @@ end
     include("dfm.jl")
 end
 
+@testitem "GeoStats" tags = [:ci_core, :geostats, :mesh, :utilities] begin
+    include("geostats.jl")
+end
+
 include("ci_groups.jl")
 @run_package_tests filter = testitem_in_ci_group
 nothing
