@@ -120,6 +120,7 @@ end
 end
 
 @testitem "NLDD" tags = [:ci_solvers, :solvers, :nldd, :parallel] begin
+    include("nldd_threads.jl")
     include("nldd.jl")
 end
 

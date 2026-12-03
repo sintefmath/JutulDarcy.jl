@@ -10,7 +10,6 @@ module NLDD
 
     using Jutul, Base.Threads
     using JutulDarcy
-    using Polyester
     using OrderedCollections: OrderedDict
     using LinearAlgebra
     using TimerOutputs

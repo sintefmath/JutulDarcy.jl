@@ -509,7 +509,7 @@ function update_pressure_system!(A_p, p_prec, A, w_p, ctx, executor, ::Nothing)
     ncomp = size(w_p, 1)
     N = Val(ncomp)
     is_adjoint = Val(Jutul.represented_as_adjoint(matrix_layout(ctx)))
-    @batch minbatch=tb for col in 1:n
+    Jutul.batch_for(1:n; minbatch = tb) do col
         update_row_csc!(nz, A_p, w_p, rows, nz_s, col, N, is_adjoint)
     end
 end
@@ -539,7 +539,7 @@ function update_pressure_system!(A_p::Jutul.StaticSparsityMatrixCSR, p_prec, A::
 end
 
 function update_rows_csr(nz, A_p, w_p, cols, nz_s, N, is_adjoint, n, tb)
-    @batch minbatch=tb for row in 1:n
+    Jutul.batch_for(1:n; minbatch = tb) do row
         update_row_csr!(nz, A_p, w_p, cols, nz_s, row, N, is_adjoint)
     end
 end
@@ -573,7 +573,7 @@ function cprw_update_pressure_system!(nz_p, nz_s, A_s, A_p, w_p, well_reservoir_
     (; map_12, map_21, map_22, nzmap_11, nzmap_12, nzmap_21, nzmap_22) = well_reservoir_map
     # Reservoir internal connections
     @assert length(nzmap_11) == length(nz_s)
-    @batch minbatch=tb for cell in 1:ncells
+    Jutul.batch_for(1:ncells; minbatch = tb) do cell
         @inbounds for pos_s in nzrange(A_s, cell)
             pos_p = nzmap_11[pos_s]
             Ji = nz_s[pos_s]
@@ -930,7 +930,7 @@ end
 
 function quasi_impes!(w, J, r, n, bz, scaling, offset = 0)
     r_p = SVector{bz}(r)
-    @batch for cell = 1:n
+    Jutul.batch_for(1:n) do cell
         J_b = J[cell + offset, cell + offset]'
         invert_w!(w, J_b, r_p, cell, bz, scaling)
     end
@@ -951,7 +951,7 @@ end
 function update_p_rhs!(r_p, y, ncomp, bz, w_p, p_prec, mode)
     n = length(y)÷bz
     if mode == :forward
-        @batch minbatch = 1000 for i in 1:n
+        Jutul.batch_for(1:n; minbatch = 1000) do i
             v = 0.0
             @inbounds for b = 1:ncomp
                 v += y[(i-1)*bz + b]*w_p[b, i]
@@ -959,7 +959,7 @@ function update_p_rhs!(r_p, y, ncomp, bz, w_p, p_prec, mode)
             @inbounds r_p[i] = v
         end
     else
-        @batch minbatch = 1000 for i in 1:n
+        Jutul.batch_for(1:n; minbatch = 1000) do i
             @inbounds r_p[i] = y[(i-1)*bz + 1]*w_p[1, i]
         end
     end
