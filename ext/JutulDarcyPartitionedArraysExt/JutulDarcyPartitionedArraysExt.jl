@@ -31,6 +31,8 @@ module JutulDarcyPartitionedArraysExt
             # Number of cell layers around each well that are kept in the same
             # process as the well.
             well_padding = 0,
+            # Partitioner for the processes.
+            partitioner = Jutul.MetisPartitioner(objective = :vol),
             kwarg...
         )
         if ismissing(np)
@@ -44,7 +46,7 @@ module JutulDarcyPartitionedArraysExt
         )
         rmodel = reservoir_model(case.model)
         nc = number_of_cells(rmodel.domain)
-        p_num = partition_distributed(N, T, nc = nc, np = np, groups = groups)
+        p_num = partition_distributed(N, T, nc = nc, np = np, groups = groups, partitioner = partitioner)
         p = reservoir_partition(case.model, p_num)
         return PArraySimulator(case, p; backend = backend, kwarg...)
     end
