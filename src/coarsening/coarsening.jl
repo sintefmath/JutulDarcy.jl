@@ -297,7 +297,7 @@ function partition_reservoir(domain::DataDomain, coarsedim::Union{Tuple, Int}, m
         else
             groups = Vector{Vector{Int}}()
         end
-        p = Jutul.partition_hypergraph(N, coarsedim, partitioner, groups = groups, kwarg...)
+        p = Jutul.partition_hypergraph(N, coarsedim, partitioner, groups = groups, edge_weights = T, kwarg...)
         p = Int64.(p)
     end
     if ismissing(compartments)

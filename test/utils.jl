@@ -151,3 +151,20 @@ end
     # Overlapping groups after padding are merged
     @test pad([[2], [5]], 2) == [collect(1:7)]
 end
+
+@testset "partition_reservoir connection weights" begin
+    # Columns 5 and 6 are a barrier. With transmissibility weights the
+    # partition follows the barrier.
+    Darcy, = si_units(:darcy)
+    g = CartesianMesh((10, 10, 1), (100.0, 100.0, 10.0))
+    perm = fill(1.0Darcy, 100)
+    for j in 1:10
+        perm[5 + 10*(j-1)] = perm[6 + 10*(j-1)] = 1e-6Darcy
+    end
+    domain = reservoir_domain(g, permeability = perm, porosity = 0.2)
+    sys = ImmiscibleSystem((LiquidPhase(), VaporPhase()), reference_densities = [1000.0, 100.0])
+    model = setup_reservoir_model(domain, sys)
+    p = JutulDarcy.partition_reservoir(model, 2; partitioner_conn_type = :logtrans)
+    columns = [sort(unique(mod1.(findall(isequal(i), p), 10))) for i in 1:2]
+    @test sort(columns) == [1:5, 6:10]
+end
