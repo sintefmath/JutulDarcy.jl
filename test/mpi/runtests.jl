@@ -97,5 +97,14 @@ end
         for well in (:Injector, :Producer)
             @test post[well][:TotalMasses].dx.max ≈ post_ref[well][:TotalMasses].dx.max rtol = 1e-2
         end
+        # Ghost cells are not counted: the reservoir statistics are those of
+        # the full model, so that also averaged changes agree with serial
+        for (k, v_ref) in pairs(post_ref[:Reservoir])
+            isnothing(v_ref) && continue
+            v = post[:Reservoir][k]
+            @test v.n == v_ref.n
+            @test v.dx.sum ≈ v_ref.dx.sum rtol = 1e-2
+            @test v.x.sum ≈ v_ref.x.sum rtol = 1e-2
+        end
     end
 end
