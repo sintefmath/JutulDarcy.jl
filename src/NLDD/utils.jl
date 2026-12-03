@@ -58,11 +58,12 @@ function simulator_config(sim::NLDDSimulator;
     add_option!(cfg, :aspen_full_increment, false, "Solve full ASPEN update", types = Bool)
     add_option!(cfg, :aspen_increment_limits, true, "Apply the maximum relative/absolute changes of primary variables to the global ASPEN update. Bounds on the values (e.g. saturations in [0, 1]) are always applied.", types = Bool)
     add_option!(cfg, :strategy, DefaultNLDDStrategy(), "Strategy to use for applying NLDD/ASPEN")
-    add_option!(cfg, :inner_tol_mul, inner_tol_mul, "Factor applied to the convergence tolerances of the subdomains relative to the global tolerances.", types = Real)
+    check_tol_multiplier(inner_tol_mul)
+    add_option!(cfg, :inner_tol_mul, inner_tol_mul, "Factor applied to the convergence tolerances of the subdomains relative to the global tolerances. Either a number (applied to all tolerances) or a NamedTuple with factors for individual tolerances (e.g. (tol_mb = 100.0, tol_cnv = 0.1)), where tolerances that are not given keep the global value.", types = Union{Real, NamedTuple})
     # Only subdomains that converge without iterating count towards global
     # convergence, so inner_tol_final (only used at the last iteration) does not
     # matter here.
-    same_tol = inner_tol_mul <= 1.0
+    same_tol = all(x -> x <= 1.0, inner_tol_mul isa Real ? (inner_tol_mul,) : values(inner_tol_mul))
     add_option!(cfg, :subdomain_tol_sufficient, same_tol && !is_mpi, "Tolerances in subdomains are at least tight enough to be able to conclude global convergence.", types = Bool)
 
     # Subdomain tolerances for when to solve a local subdomain
@@ -117,14 +118,14 @@ function simulator_config(sim::NLDDSimulator;
         )
         # Small hack for reservoir stuff
         set_default_cnv_mb!(subconfigs[i], submodel,
-            tol_cnv = inner_tol_mul*tol_cnv,
-            tol_mb = inner_tol_mul*tol_mb,
-            inc_tol_dp_abs = inner_tol_mul*inc_tol_dp_abs,
-            inc_tol_dp_rel = inner_tol_mul*inc_tol_dp_rel,
-            inc_tol_dz = inner_tol_mul*inc_tol_dz,
-            tol_dp_well = inner_tol_mul*tol_dp_well,
-            tol_cnv_well = inner_tol_mul*tol_cnv_well,
-            tol_mb_well = inner_tol_mul*tol_mb_well
+            tol_cnv = tol_multiplier(inner_tol_mul, :tol_cnv)*tol_cnv,
+            tol_mb = tol_multiplier(inner_tol_mul, :tol_mb)*tol_mb,
+            inc_tol_dp_abs = tol_multiplier(inner_tol_mul, :inc_tol_dp_abs)*inc_tol_dp_abs,
+            inc_tol_dp_rel = tol_multiplier(inner_tol_mul, :inc_tol_dp_rel)*inc_tol_dp_rel,
+            inc_tol_dz = tol_multiplier(inner_tol_mul, :inc_tol_dz)*inc_tol_dz,
+            tol_dp_well = tol_multiplier(inner_tol_mul, :tol_dp_well)*tol_dp_well,
+            tol_cnv_well = tol_multiplier(inner_tol_mul, :tol_cnv_well)*tol_cnv_well,
+            tol_mb_well = tol_multiplier(inner_tol_mul, :tol_mb_well)*tol_mb_well
         )
         subconfigs[i][:id] = "Ω_$i"
     end
@@ -674,18 +675,39 @@ function set_default_cnv_mb!(config::JutulConfig, sim::NLDDSimulator; kwarg...)
     end
 end
 
+const SUBDOMAIN_TOLERANCES = (:tol_cnv, :tol_mb, :tol_cnv_well, :tol_mb_well, :tol_dp_well, :inc_tol_dp_abs, :inc_tol_dp_rel, :inc_tol_dz)
+
+"""
+    tol_multiplier(mul, name)
+
+Factor for the subdomain tolerance `name` (e.g. `:tol_cnv`). `mul` is either a
+number used for all tolerances, or a NamedTuple with factors for some
+tolerances (1.0 for the others).
+"""
+tol_multiplier(mul::Real, name::Symbol) = mul
+tol_multiplier(mul::NamedTuple, name::Symbol) = Float64(get(mul, name, 1.0))
+
+function check_tol_multiplier(mul::NamedTuple)
+    for k in keys(mul)
+        k in SUBDOMAIN_TOLERANCES || throw(ArgumentError("inner_tol_mul: unknown tolerance $k, must be one of $SUBDOMAIN_TOLERANCES"))
+    end
+end
+
+check_tol_multiplier(mul::Real) = nothing
+
 """
     scale_subdomain_tolerances(mul; kwarg...)
 
-Multiply all tolerance arguments (`tol_*` and `inc_tol_*`) by `mul`, so that the
-subdomains use `inner_tol_mul` times the global tolerances.
+Multiply all tolerance arguments (`tol_*` and `inc_tol_*`) by the factor given
+by `inner_tol_mul` (see `tol_multiplier`), so that the subdomains use
+`inner_tol_mul` times the global tolerances.
 """
 function scale_subdomain_tolerances(mul; kwarg...)
     out = Dict{Symbol, Any}()
     for (k, v) in kwarg
         s = string(k)
         if v isa Real && (startswith(s, "tol_") || startswith(s, "inc_tol_"))
-            v = mul*v
+            v = tol_multiplier(mul, k)*v
         end
         out[k] = v
     end

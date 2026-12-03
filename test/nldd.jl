@@ -240,6 +240,25 @@ end
 
     end
 
+    @testset "inner_tol_mul per tolerance" begin
+        f = JutulDarcy.GeoEnergyIO.test_input_file_path("SPE1", "SPE1.DATA")
+        case = setup_case_from_data_file(f, split_wells = true)
+        sim, cfg = setup_reservoir_simulator(case, method = :nldd, info_level = -1,
+            nldd_arg = Dict(:no_blocks => 4), tol_cnv = 1e-3, tol_mb = 1e-7,
+            inner_tol_mul = (tol_mb = 100.0,))
+        @test length(cfg[:config_subdomains]) == 4
+        for subcfg in cfg[:config_subdomains]
+            tol = subcfg[:tolerances][:Reservoir][:mass_conservation]
+            @test tol.CNV ≈ 1e-3
+            @test tol.MB ≈ 1e-5
+        end
+        # A tolerance above the global one means that converged subdomains are
+        # not enough to conclude global convergence
+        @test !cfg[:subdomain_tol_sufficient]
+        @test_throws ArgumentError setup_reservoir_simulator(case, method = :nldd,
+            info_level = -1, inner_tol_mul = (tol_mbb = 100.0,))
+    end
+
     @testset "Partition keeps wells in a single block" begin
         f = JutulDarcy.GeoEnergyIO.test_input_file_path("SPE9", "SPE9.DATA")
         case = setup_case_from_data_file(f, split_wells = true)
