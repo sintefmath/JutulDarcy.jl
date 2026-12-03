@@ -31,10 +31,7 @@ module JutulDarcyPartitionedArraysExt
             # Number of cell layers around each well that are kept in the same
             # process as the well.
             well_padding = 0,
-            # Partitioner for the processes. The default minimizes the number of
-            # ghost cells. MetisPartitioner(objective = :cut) minimizes the cut
-            # of the connection weights (conn) instead, which keeps strongly
-            # coupled cells in the same process.
+            # Partitioner for the processes.
             partitioner = Jutul.MetisPartitioner(objective = :vol),
             kwarg...
         )
