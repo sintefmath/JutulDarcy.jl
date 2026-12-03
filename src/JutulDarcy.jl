@@ -140,7 +140,6 @@ module JutulDarcy
     # PVT
     using MultiComponentFlash
     using MAT
-    using Polyester
     using TimerOutputs
     using PrecompileTools
     using Dates

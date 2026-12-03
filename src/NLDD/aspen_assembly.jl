@@ -4,7 +4,7 @@ function update_aspen_jacobian_global!(storage, outer_sim, sub_sims, mp)
     m = outer_sim.model
 
     n = length(sub_sims)
-    @batch minbatch = 10 for i = 1:n
+    Jutul.batch_for(1:n; minbatch = 10) do i
         sim = sub_sims[i]
         bflux = storage.boundary_discretizations[i]
         update_aspen_jacobian_global!(bflux, m, s, sim.model, sim.storage, i)
