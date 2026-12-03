@@ -168,15 +168,7 @@ function compositional_criterion_backend(dt, residual, sl, liquid_density,
         water_residual, water_density, volume)
     cnv = (cnv_eos..., water_cnv)
     mb = ntuple(Val(N)) do component
-        if component == N
-            function scaled_water_residual_sum(r, rho_w, pv)
-                return dt*value(r)/(value(rho_w)*value(pv))
-            end
-            residual_sum = mapreduce(scaled_water_residual_sum, +,
-                Jutul.matrix_row_view(residual, component), water_density, volume)
-        else
-            residual_sum = sum(value, Jutul.matrix_row_view(residual, component))
-        end
+        residual_sum = sum(value, Jutul.matrix_row_view(residual, component))
         dt*abs(residual_sum)/total_mass
     end
     return cnv, mb
