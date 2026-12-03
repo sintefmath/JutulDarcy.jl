@@ -240,6 +240,28 @@ end
 
     end
 
+    @testset "ASPEN Newton rows for switched halo cells" begin
+        f = JutulDarcy.GeoEnergyIO.test_input_file_path("SPE1", "SPE1.DATA")
+        case = setup_case_from_data_file(f, split_wells = true)
+        ws_base, = simulate_reservoir(case, method = :newton, info_level = -1)
+        res = simulate_reservoir(case, method = :aspen, info_level = -1,
+            nldd_arg = Dict(:no_blocks => 4), aspen_newton_rows_switched_halo = true)
+        # Number of subdomains that got Newton rows, summed over all iterations
+        function count_switched(r)
+            n = 0
+            if r isa AbstractDict
+                n += get(r, :aspen_newton_rows_switched_halo, 0)
+                n += sum(count_switched, values(r), init = 0)
+            elseif r isa AbstractVector
+                n += sum(count_switched, r, init = 0)
+            end
+            return n
+        end
+        @test count_switched(res.result.reports) > 0
+        @test res.wells[:PROD, :bhp] ≈ ws_base[:PROD, :bhp] rtol = 1e-2
+        @test res.wells[:PROD, :rate] ≈ ws_base[:PROD, :rate] rtol = 1e-2
+    end
+
     @testset "Partition keeps wells in a single block" begin
         f = JutulDarcy.GeoEnergyIO.test_input_file_path("SPE9", "SPE9.DATA")
         case = setup_case_from_data_file(f, split_wells = true)
