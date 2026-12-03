@@ -184,6 +184,33 @@ end
             end
         end
     end
+    @testset "Partitioner for the processes" begin
+        # Columns 5 and 6 are a barrier. Minimizing the cut of the connection
+        # weights splits the grid there, minimizing the number of ghost cells
+        # (default) does not.
+        Darcy, bar = si_units(:darcy, :bar)
+        g = CartesianMesh((10, 10, 1), (100.0, 100.0, 10.0))
+        perm = fill(1.0Darcy, 100)
+        for j in 1:10
+            perm[5 + 10*(j-1)] = perm[6 + 10*(j-1)] = 1e-6Darcy
+        end
+        domain = reservoir_domain(g, permeability = perm, porosity = 0.2)
+        sys = ImmiscibleSystem((LiquidPhase(), VaporPhase()), reference_densities = [1000.0, 100.0])
+        model = setup_reservoir_model(domain, sys, backend = :csr)
+        state0 = setup_reservoir_state(model, Pressure = 100bar, Saturations = [1.0, 0.0])
+        case = JutulCase(model, [1.0], setup_reservoir_forces(model), state0 = state0)
+        function process_columns(partitioner)
+            sim, = setup_reservoir_simulator(case; mode = :parray, info_level = -1, precond = :ilu0,
+                parray_arg = (np = 2, partitioner = partitioner))
+            cols = map(sim.storage[:simulators]) do s
+                owned = s.executor.data[:partition][1:s.executor.data[:n_self]]
+                sort(unique(mod1.(owned, 10)))
+            end
+            return sort(collect(cols))
+        end
+        @test process_columns(Jutul.MetisPartitioner(objective = :cut)) == [1:5, 6:10]
+        @test process_columns(Jutul.MetisPartitioner(objective = :vol)) != [1:5, 6:10]
+    end
     @testset "MRST case" begin
         r = simulate_mrst_case("spe1";
             output_path = joinpath(tempdir(), "parray_test"),
