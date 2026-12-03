@@ -68,3 +68,34 @@ end
         end
     end
 end
+
+@testset "MPI time steps from variable changes" begin
+    # target_ds selects the time steps from the saturation changes, which must
+    # be reduced over the processes to give the same steps as in serial.
+    day, = si_units(:day)
+    base = setup_mpi_case()
+    case = JutulCase(base.model, fill(5day, 4), base.forces;
+        state0 = base.state0, parameters = base.parameters)
+    options = (info_level = -1, timesteps = :auto, target_ds = 0.05, initial_dt = 0.1day,
+        precond = :cpr, rtol = 1e-8, linear_solver_arg = (amg_type = :hypre,))
+    ministep_lengths(reports) = [m[:dt] for r in reports for m in r[:ministeps] if m[:success]]
+    sim, config = setup_reservoir_simulator(case; mode = :mpi, options...)
+    raw_result = simulate!(sim, case.dt; forces = case.forces, config = config)
+    dt = ministep_lengths(raw_result.reports)
+    if MPI.Comm_rank(MPI.COMM_WORLD) == 0
+        reference = simulate_reservoir(case; options..., precond = :cpr, linear_solver_arg = NamedTuple())
+        dt_ref = ministep_lengths(reference.result.reports)
+        # Steps are chosen from the saturation changes, not only the report steps
+        @test length(dt_ref) > length(case.dt)
+        @test length(dt) == length(dt_ref)
+        @test dt ≈ dt_ref rtol = 1e-3
+        # Each well only exists on one of the processes, its statistics are
+        # also available
+        post = raw_result.reports[end][:ministeps][end][:post_update]
+        post_ref = reference.result.reports[end][:ministeps][end][:post_update]
+        @test Set(keys(post)) == Set(keys(post_ref))
+        for well in (:Injector, :Producer)
+            @test post[well][:TotalMasses].dx.max ≈ post_ref[well][:TotalMasses].dx.max rtol = 1e-2
+        end
+    end
+end

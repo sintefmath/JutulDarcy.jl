@@ -1521,14 +1521,12 @@ function setup_reservoir_simulator(case::JutulCase;
         end
 
         if isfinite(target_ds)
-            @assert mode == :default "target_ds is only supported in serial."
             t_sat = VariableChangeTimestepSelector(
                 :Saturations, target_ds, relative = false, reduction = :max, model = :Reservoir
                 )
             push!(sel, t_sat)
         end
         if isfinite(target_dz)
-            @assert mode == :default "target_dz is only supported in serial."
             t_sat = VariableChangeTimestepSelector(
                 :OverallMoleFractions, target_dz, relative = false, reduction = :max, model = :Reservoir
                 )
