@@ -201,6 +201,40 @@ function partition_reservoir(case::JutulCase, coarsedim, method = missing; kwarg
 end
 
 """
+    partition_active_cells(N, nblocks, partitioner, groups, active; kwarg...)
+
+Partition the graph of the connections `N` restricted to the cells where
+`active` is true. Each inactive cell is put in the block of a neighbor (or
+block 1 if it has no partitioned neighbor).
+"""
+function partition_active_cells(N, nblocks, partitioner, groups, active; kwarg...)
+    nc = length(active)
+    ia = findall(active)
+    local_index = zeros(Int, nc)
+    local_index[ia] = eachindex(ia)
+    keep = [active[N[1, f]] && active[N[2, f]] for f in axes(N, 2)]
+    groups_a = Vector{Vector{Int}}()
+    for g in groups
+        g_a = unique(local_index[filter(c -> active[c], g)])
+        length(g_a) > 1 && push!(groups_a, g_a)
+    end
+    p_a = Jutul.partition_hypergraph(local_index[N[:, keep]], nblocks, partitioner;
+        num_nodes = length(ia), groups = groups_a, kwarg...)
+    p = zeros(Int, nc)
+    p[ia] = p_a
+    for f in axes(N, 2)
+        l, r = N[1, f], N[2, f]
+        if p[l] == 0 && p[r] > 0
+            p[l] = p[r]
+        elseif p[r] == 0 && p[l] > 0
+            p[r] = p[l]
+        end
+    end
+    p[p .== 0] .= 1
+    return p
+end
+
+"""
     partition_reservoir(model::JutulModel, coarsedim::Union{Tuple, Int}, method = missing)
 
 Partition the reservoir model into coarser grids.
@@ -218,6 +252,12 @@ Partition the reservoir model into coarser grids.
 - `compartments`: Optional. A vector specifying compartments for the cells.
   Cells in different compartments will not be grouped together during
   coarsening.
+- `active_cells`: Optional. A boolean vector over the cells. Only the active
+  cells are partitioned, and each inactive cell (e.g. a ghost cell of an MPI
+  process) is put in the block of a neighbor.
+
+The model can also be a submodel (e.g. the model of an MPI process), which is
+partitioned in its own cell numbering.
 - `kwarg...`: Additional keyword arguments that are passed onto the partitioner.
 
 # Returns
@@ -239,6 +279,7 @@ function partition_reservoir(model::JutulModel, coarsedim::Union{Tuple, Int}, me
         parameters = parameters,
         wells_in_single_block = wells_in_single_block,
         well_groups = well_groups,
+        global_cells = reservoir_global_cells(model),
         kwarg...
     )
 end
@@ -250,6 +291,8 @@ function partition_reservoir(domain::DataDomain, coarsedim::Union{Tuple, Int}, m
         partitioner_conn_type = :trans,
         compartments = missing,
         well_groups = missing,
+        global_cells = missing,
+        active_cells = missing,
         kwarg...
     )
     mesh = reservoir_mesh(domain)
@@ -267,6 +310,7 @@ function partition_reservoir(domain::DataDomain, coarsedim::Union{Tuple, Int}, m
     end
 
     if method in (:ijk, :centroids)
+        ismissing(active_cells) || throw(ArgumentError("active_cells is only supported for graph partitioners, not method = $method."))
         p = Jutul.cartesian_partition(domain, coarsedim, method)
     else
         if method == :metis
@@ -281,7 +325,8 @@ function partition_reservoir(domain::DataDomain, coarsedim::Union{Tuple, Int}, m
         partitioner::Jutul.JutulPartitioner
         N, T, domain_well_groups = partitioner_input(domain, parameters,
             conn = partitioner_conn_type,
-            preserve_faults = preserve_faults
+            preserve_faults = preserve_faults,
+            global_cells = global_cells
         )
         if ismissing(well_groups)
             well_groups = domain_well_groups
@@ -297,7 +342,11 @@ function partition_reservoir(domain::DataDomain, coarsedim::Union{Tuple, Int}, m
         else
             groups = Vector{Vector{Int}}()
         end
-        p = Jutul.partition_hypergraph(N, coarsedim, partitioner, groups = groups, kwarg...)
+        if ismissing(active_cells)
+            p = Jutul.partition_hypergraph(N, coarsedim, partitioner, groups = groups, kwarg...)
+        else
+            p = partition_active_cells(N, coarsedim, partitioner, groups, active_cells; kwarg...)
+        end
         p = Int64.(p)
     end
     if ismissing(compartments)

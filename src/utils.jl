@@ -1499,6 +1499,8 @@ function setup_reservoir_simulator(case::JutulCase;
             make_sim = (m; kwarg...) -> Simulator(m; sim_kwarg..., kwarg...)
             pbuffer = false
         else
+            # The method (e.g. :aspen) is an option of the NLDD config on each process
+            extra_kwarg[:method] = method
             make_sim = (m; kwarg...) -> NLDD.NLDDSimulator(m; nldd_arg..., sim_kwarg..., kwarg...)
             pbuffer = true
         end
@@ -2351,10 +2353,12 @@ end
 function partitioner_input(model_or_domain::Union{JutulModel, DataDomain}, parameters = missing;
         conn = :trans,
         preserve_faults = true,
-        well_padding = 0
+        well_padding = 0,
+        global_cells = reservoir_global_cells(model_or_domain)
     )
     res = reservoir_domain(model_or_domain)
-    N = res[:neighbors]
+    # The neighbors are stored with the cell numbering of the full model
+    N = global_to_local_cells(res[:neighbors], global_cells)
     if ismissing(parameters)
         trans = ones(Float64, size(res[:neighbors], 2))
         else
@@ -2448,6 +2452,38 @@ end
 
 function partitioner_well_groups(model_or_domain)
     return Vector{Vector{Int}}()
+end
+
+"""
+    reservoir_global_cells(model)
+
+Index of each reservoir cell of `model` in the full model, if `model` is a
+submodel (e.g. the model of an MPI process), or `missing` if the cells of
+`model` are already the cells of the full model.
+"""
+function reservoir_global_cells(model::JutulModel)
+    M = Jutul.global_map(reservoir_model(model).domain)
+    if M isa Jutul.FiniteVolumeGlobalMap
+        return M.cells
+    end
+    return missing
+end
+
+reservoir_global_cells(::DataDomain) = missing
+
+"""
+    global_to_local_cells(cells, global_cells)
+
+Convert the cell indices `cells` of the full model to the cell numbering where
+local cell `i` is cell `global_cells[i]` of the full model. Returns `cells`
+unchanged if `global_cells` is `missing`.
+"""
+function global_to_local_cells(cells, global_cells)
+    if ismissing(global_cells)
+        return cells
+    end
+    index = Dict(c => i for (i, c) in enumerate(global_cells))
+    return map(c -> index[c], cells)
 end
 
 function reservoir_partition(model::MultiModel, p)

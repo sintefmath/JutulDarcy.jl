@@ -35,8 +35,17 @@ function NLDDSimulator(case::JutulCase, partition = missing;
             @assert ismissing(no_blocks)
             N = Int64(clamp(ceil(nc/cells_per_block), 1, nc))
         end
+        if executor isa Jutul.PArrayExecutor
+            # The model of an MPI process is partitioned in its own cell
+            # numbering. Only its own cells are partitioned, the ghost cells
+            # are put in the block of a neighbor.
+            n_self = executor.data[:n_self]
+            active_cells = [i <= n_self for i in 1:nc]
+        else
+            active_cells = missing
+        end
         jutul_message("Partition", "Generating $N coarse blocks using $partitioner_type.")
-        p = JutulDarcy.partition_reservoir(case, N, partitioner_type; partitioner_arg..., wells_in_single_block = true)
+        p = JutulDarcy.partition_reservoir(case, N, partitioner_type; partitioner_arg..., wells_in_single_block = true, active_cells = active_cells)
         partition = reservoir_partition(model, p);
     elseif partition isa Vector{Int}
         # Convert it.
@@ -712,7 +721,7 @@ function global_stage(
             if newton_fallback
                 out = solve_fi()
             else
-                out = global_aspen!(simulator, dt, forces, g_forces, config, iteration, solve_status, subreports; report = report, sim_kwarg...)
+                out = global_aspen!(simulator, dt, forces, g_forces, config, iteration, solve_status, subreports; report = report, solve = solve, sim_kwarg...)
             end
         elseif m == :local_only
             out = solve_fi(false)
