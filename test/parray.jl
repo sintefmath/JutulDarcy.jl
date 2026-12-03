@@ -185,9 +185,7 @@ end
         end
     end
     @testset "Partitioner for the processes" begin
-        # Columns 5 and 6 are a barrier. Minimizing the cut of the connection
-        # weights splits the grid there, minimizing the number of ghost cells
-        # (default) does not.
+        # Columns 5 and 6 are a barrier
         Darcy, bar = si_units(:darcy, :bar)
         g = CartesianMesh((10, 10, 1), (100.0, 100.0, 10.0))
         perm = fill(1.0Darcy, 100)
@@ -199,18 +197,30 @@ end
         model = setup_reservoir_model(domain, sys, backend = :csr)
         state0 = setup_reservoir_state(model, Pressure = 100bar, Saturations = [1.0, 0.0])
         case = JutulCase(model, [1.0], setup_reservoir_forces(model), state0 = state0)
-        function process_columns(partitioner)
+        # Cells owned by each process
+        function process_cells(partitioner)
             sim, = setup_reservoir_simulator(case; mode = :parray, info_level = -1, precond = :ilu0,
                 parray_arg = (np = 2, partitioner = partitioner))
-            cols = map(sim.storage[:simulators]) do s
-                owned = s.executor.data[:partition][1:s.executor.data[:n_self]]
-                sort(unique(mod1.(owned, 10)))
+            cells = map(sim.storage[:simulators]) do s
+                sort(s.executor.data[:partition][1:s.executor.data[:n_self]])
             end
-            return sort(collect(cols))
+            return sort(collect(cells))
         end
-        @test process_columns(Jutul.MetisPartitioner(objective = :cut)) == [1:5, 6:10]
-        @test process_columns(Jutul.MetisPartitioner(objective = :vol)) != [1:5, 6:10]
+        # The processes get the partition of the given partitioner (with the
+        # default conn and preserve_faults of setup_reservoir_simulator_parray)
+        N, T, groups = JutulDarcy.partitioner_input(case.model, case.parameters,
+            conn = :logtrans, preserve_faults = false)
+        for objective in (:vol, :cut)
+            partitioner = Jutul.MetisPartitioner(objective = objective)
+            p = Jutul.partition_distributed(N, T, nc = 100, np = 2, groups = groups, partitioner = partitioner)
+            @test process_cells(partitioner) == sort([findall(isequal(i), p) for i in 1:2])
+        end
+        # Minimizing the cut of the connection weights splits the grid at the
+        # barrier
+        columns = map(c -> sort(unique(mod1.(c, 10))), process_cells(Jutul.MetisPartitioner(objective = :cut)))
+        @test sort(columns) == [1:5, 6:10]
     end
+
     @testset "MRST case" begin
         r = simulate_mrst_case("spe1";
             output_path = joinpath(tempdir(), "parray_test"),
