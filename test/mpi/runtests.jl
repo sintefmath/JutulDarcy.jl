@@ -69,26 +69,37 @@ end
     end
 end
 
-@testset "MPI NLDD with two subdomains per process" begin
-    case = setup_mpi_case()
-    options = (info_level = -1, timesteps = :none, failure_cuts_timestep = false,
+function mpi_dd_options()
+    return (info_level = -1, timesteps = :none, failure_cuts_timestep = false,
         error_on_incomplete = true, precond = :cpr, rtol = 1e-8,
         linear_solver_arg = (amg_type = :hypre,))
-    sim, config = setup_reservoir_simulator(case; mode = :mpi, method = :nldd,
-        nldd_arg = Dict(:no_blocks => 2), output_path = joinpath(only(ARGS), "nldd"), options...)
-    # The model of each process is partitioned in its own cell numbering
-    map(sim.storage[:simulators]) do s
-        @test length(s.subdomain_simulators) == 2
-    end
-    raw_result = simulate!(sim, case.dt; forces = case.forces, config = config)
-    result = JutulDarcy.ReservoirSimResult(case, raw_result)
+end
+
+@testset "MPI domain decomposition" begin
+    reference = nothing
     if MPI.Comm_rank(MPI.COMM_WORLD) == 0
-        reference = simulate_reservoir(setup_mpi_case(); options...,
+        reference = simulate_reservoir(setup_mpi_case(); mpi_dd_options()...,
             tol_cnv = 1e-7, tol_mb = 1e-10)
-        @test length(result.states) == length(reference.states) == length(case.dt)
-        for (state, ref) in zip(result.states, reference.states)
-            @test state[:Pressure] ≈ ref[:Pressure] rtol = 1e-3
-            @test maximum(abs, state[:Saturations] - ref[:Saturations]) < 1e-2
+    end
+    @testset "$method with $nblocks subdomain(s) per process" for method in [:nldd, :aspen], nblocks in [1, 2]
+        case = setup_mpi_case()
+        sim, config = setup_reservoir_simulator(case; mode = :mpi, method = method,
+            nldd_arg = Dict(:no_blocks => nblocks),
+            output_path = joinpath(only(ARGS), "$(method)_$nblocks"), mpi_dd_options()...)
+        # The model of each process is partitioned in its own cell numbering, and
+        # the method reaches the NLDD simulator of each process
+        map(sim.storage[:simulators], config[:configs]) do s, cfg
+            @test length(s.subdomain_simulators) == nblocks
+            @test cfg[:method] == method
+        end
+        raw_result = simulate!(sim, case.dt; forces = case.forces, config = config)
+        result = JutulDarcy.ReservoirSimResult(case, raw_result)
+        if MPI.Comm_rank(MPI.COMM_WORLD) == 0
+            @test length(result.states) == length(reference.states) == length(case.dt)
+            for (state, ref) in zip(result.states, reference.states)
+                @test state[:Pressure] ≈ ref[:Pressure] rtol = 1e-3
+                @test maximum(abs, state[:Saturations] - ref[:Saturations]) < 1e-2
+            end
         end
     end
 end

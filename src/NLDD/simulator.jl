@@ -721,7 +721,7 @@ function global_stage(
             if newton_fallback
                 out = solve_fi()
             else
-                out = global_aspen!(simulator, dt, forces, g_forces, config, iteration, solve_status, subreports; report = report, sim_kwarg...)
+                out = global_aspen!(simulator, dt, forces, g_forces, config, iteration, solve_status, subreports; report = report, solve = solve, sim_kwarg...)
             end
         elseif m == :local_only
             out = solve_fi(false)
