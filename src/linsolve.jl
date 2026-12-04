@@ -121,7 +121,7 @@ function select_reservoir_linear_solver(model, precond = :cpr;
         solver != :lu || throw(ArgumentError(
             "A direct LU solver is not supported for KernelAbstractions backends."))
         if ismissing(amg_type)
-            amg_type = :hmis
+            amg_type = :pmis
         end
         krylov_constructor = GenericKrylov
         krylov_arg = NamedTuple()
@@ -274,18 +274,9 @@ function reservoir_system_smoother(type::Union{Missing, Symbol}; backend = :cpu,
         end
     elseif backend == :ka
         if ismissing(type)
-            has_native_ilu = array_type == "CUDA" || array_type == "AMDGPU"
-            if has_native_ilu
-                type = :vendor_ilu
-            else
-                type = :ilu0
-            end
+            type = :ilu0
         end
-        if array_type == "Julia" && type == :ilu0
-            return ILUZeroPreconditioner(; kwarg...)
-        else
-            return Jutul.KASmootherPreconditioner(type; kwarg...)
-        end
+        return Jutul.KASmootherPreconditioner(type; kwarg...)
     else
         throw(ArgumentError("Unsupported backend for reservoir smoother: $backend, should be :ka, :cpu, or :cuda"))
     end

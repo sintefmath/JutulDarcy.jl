@@ -444,7 +444,7 @@ impact simulation speed.
   libraries.
 - `context=DefaultContext()`: Context used for entire model. Not recommended to
   set up manually, use `backend` instead.
-- `secondary_scheme=:flat`: CPU secondary-variable scheduling. Use `:flat` for
+- `secondary_scheme=:fused`: CPU secondary-variable scheduling. Use `:flat` for
   contiguous worker batches, `:fused` for cache-sized tiles of dependent variables,
   or `:strided` for interleaved worker batches. Explicit `context` and
   `reservoir_context` settings take precedence.
@@ -516,7 +516,7 @@ low values can lead to slow convergence.
 function setup_reservoir_model(reservoir::DataDomain, system::JutulSystem;
         wells = [],
         tracers = [],
-        secondary_scheme = :flat,
+        secondary_scheme = :fused,
         context = DefaultContext(secondary_scheme = secondary_scheme),
         reservoir_context = nothing,
         general_ad = false,
