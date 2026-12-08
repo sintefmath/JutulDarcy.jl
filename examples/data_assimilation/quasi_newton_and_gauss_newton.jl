@@ -9,7 +9,7 @@ free_optimization_parameter!(opt_problem, "parameters.multiplier_pore_volume", a
 prm = opt_problem.parameters
 
 prm_truth = deepcopy(opt_problem.parameters)
-prm_truth[:parameters][:multiplier_pore_volume] .= 5*rand()
+prm_truth[:parameters][:multiplier_pore_volume] .= 4.3
 
 case_truth = opt_problem.setup_function(prm_truth)
 result_truth = simulate_reservoir(case_truth)
