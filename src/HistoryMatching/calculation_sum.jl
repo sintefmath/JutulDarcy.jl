@@ -5,9 +5,12 @@ function (local_obj::Union{SumHistoryMatchObjective, LocalLeastSquaresHistoryMat
     fmodel = model[:Facility]
     fstate = state[:Facility]
 
-    val = get_step_mismatch_contributions(hm, fmodel, fstate, ctrls, step_info;
-        least_squares = local_obj isa LocalLeastSquaresHistoryMatchObjective)
-    return val*hm.total_scale
+    least_squares = local_obj isa LocalLeastSquaresHistoryMatchObjective
+    val = get_step_mismatch_contributions(hm, fmodel, fstate, ctrls, step_info; least_squares)
+    # Squaring the integrated residual should retain the scalar objective's
+    # time scaling, independently of how the simulation splits its timesteps.
+    scale = least_squares ? sqrt(hm.total_scale/sum(hm.case.dt)) : hm.total_scale
+    return val*scale
 end
 
 
@@ -81,8 +84,8 @@ function weighted_mismatch_for_step(logger, wm::WellMatch, fmodel, fstate, ctrls
     wname = wm.name
     val, obs, w_for_step = mismatch_for_step(fmodel, fstate, ctrls[wname], sgn, wm, target, step_info, missing)
     dt = step_info[:dt]
-    delta = val - obs
-    mismatch = least_squares ? delta : abs(delta)^wm.exponent
+    delta = abs(val - obs)
+    mismatch = least_squares ? delta : delta^wm.exponent
     added_value = dt*w_for_step*mismatch
     if !ismissing(logger.data)
         start = stop = step_info[:substep_global]

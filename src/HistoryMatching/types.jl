@@ -163,17 +163,24 @@ Jutul.objective_depends_on_parameters(::SumHistoryMatchObjective) = false
 """
     LocalLeastSquaresHistoryMatchObjective(match::HistoryMatch)
 
-Local history-match objective returning a vector of signed, unsquared misfits,
-one entry per requested well/quantity. Weights, quantity scales, timestep
-lengths, and the history match's total scale are retained: each entry is `dt *
-total_scale * weight * scale * (sim - obs)`, with production rates expressed as
-positive production. Entries are ordered by well type (injectors, then
-producers) and quantity; within a quantity they follow match insertion order.
-Jutul sums the vector contributions over timesteps. Empty and single-match
+Local history-match objective returning a vector of absolute, unsquared misfits,
+one entry per requested well/quantity. Each local contribution is
+`dt * sqrt(total_scale/total_time) * abs(weight * scale * (sim - obs))`, with
+`total_time = sum(match.case.dt)` and production rates expressed as positive
+production. Jutul sums these contributions over timesteps before the
+least-squares optimizer squares their norm.
+
+For quadratic matching, GN and the scalar objective have the same weighting and
+units, and agree when each weighted misfit has constant magnitude over time.
+GN penalizes the squared time-average absolute misfit; the scalar objective
+penalizes the time-average squared misfit. Errors of opposite sign cannot
+cancel, and both objectives are zero only for a perfect match. Splitting a
+timestep with an unchanged misfit does not change either value.
+
+Entries are ordered by well type (injectors, then producers) and quantity;
+within a quantity they follow match insertion order. Empty and single-match
 objectives also return vectors. The `exponent` setting is ignored for this
-objective. Note that this objective is intended for use with Levenberg-Marquardt
-or other least-squares optimizers, and is not suitable for use with optimizers
-that expect a scalar objective.
+objective. Use it with Levenberg-Marquardt or another least-squares optimizer.
 
 Use `history_match_objective(case, observations; least_squares = true)` to set up
 this objective. Periods and cumulative quantities require a global objective.
