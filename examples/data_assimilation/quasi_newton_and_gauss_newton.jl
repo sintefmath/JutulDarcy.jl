@@ -13,7 +13,7 @@ prm_truth[:parameters][:multiplier_pore_volume] .= 5*rand()
 
 case_truth = opt_problem.setup_function(prm_truth)
 result_truth = simulate_reservoir(case_truth)
-# ws, states = simulate_reservoir(case_truth)
+result_base = simulate_reservoir(case)
 ##
 import JutulDarcy.HistoryMatching: match_well!, history_match_objective, match_injectors!, match_producers!
 obj_qn = history_match_objective(case, result_truth)
@@ -39,3 +39,24 @@ scatter!(ax, opt_problem_qn.history.gradient_norms, label = "Quasi-Newton")
 scatter!(ax, opt_problem_gn.history.gradient_norms, label = "Gauss-Newton")
 axislegend()
 fig
+
+##
+function solve_matched(x)
+    c = opt_problem.setup_function(x)
+    return simulate_reservoir(c)
+end
+
+result_qn  = solve_matched(prm_qn)
+result_gn = solve_matched(prm_qn)
+##
+results = Dict(
+    "Truth" => result_truth,
+    "Gauss-Newton" => result_gn,
+    "Quasi-Newton" => result_qn,
+    "Base case" => result_base
+)
+
+plot_summary(results,
+    plots = ["INJ:WBHP", "PROD:WBHP", "PROD:WGPR", "PROD:WLPR"],
+    cols = 2
+)
