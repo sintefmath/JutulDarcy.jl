@@ -34,9 +34,9 @@ opt_problem_gn = deepcopy(opt_problem)
 prm_gn = optimize_reservoir(opt_problem_gn, obj_gn, least_squares = true)
 ##
 fig = Figure()
-ax = Axis(fig[1, 1])
-scatter!(ax, opt_problem_qn.history.gradient_norms, label = "Quasi-Newton")
-scatter!(ax, opt_problem_gn.history.gradient_norms, label = "Gauss-Newton")
+ax = Axis(fig[1, 1], yscale = log10)
+scatter!(ax, opt_problem_qn.history.objectives, label = "Quasi-Newton")
+scatter!(ax, opt_problem_gn.history.objectives, label = "Gauss-Newton")
 axislegend()
 fig
 
