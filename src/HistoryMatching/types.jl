@@ -163,19 +163,20 @@ Jutul.objective_depends_on_parameters(::SumHistoryMatchObjective) = false
 """
     LocalLeastSquaresHistoryMatchObjective(match::HistoryMatch)
 
-Local history-match objective returning a vector of absolute, unsquared misfits,
+Local history-match objective returning a vector of signed, unsquared misfits,
 one entry per requested well/quantity. Each local contribution is
-`dt * sqrt(total_scale/total_time) * abs(weight * scale * (sim - obs))`, with
+`dt * sqrt(total_scale/total_time) * weight * scale * (sim - obs)`, with
 `total_time = sum(match.case.dt)` and production rates expressed as positive
 production. Jutul sums these contributions over timesteps before the
 least-squares optimizer squares their norm.
 
 For quadratic matching, GN and the scalar objective have the same weighting and
-units, and agree when each weighted misfit has constant magnitude over time.
-GN penalizes the squared time-average absolute misfit; the scalar objective
-penalizes the time-average squared misfit. Errors of opposite sign cannot
-cancel, and both objectives are zero only for a perfect match. Splitting a
-timestep with an unchanged misfit does not change either value.
+units, and agree when each weighted misfit is constant over time. GN penalizes
+the squared time-average signed misfit; the scalar objective penalizes the
+time-average squared misfit. Errors of opposite sign can cancel across time.
+Signed misfits avoid adding absolute-value kinks and flat regions to the GN
+residual function. Splitting a timestep with an unchanged misfit does not change
+either value.
 
 Entries are ordered by well type (injectors, then producers) and quantity;
 within a quantity they follow match insertion order. Empty and single-match

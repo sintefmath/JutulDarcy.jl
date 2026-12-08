@@ -84,8 +84,8 @@ function weighted_mismatch_for_step(logger, wm::WellMatch, fmodel, fstate, ctrls
     wname = wm.name
     val, obs, w_for_step = mismatch_for_step(fmodel, fstate, ctrls[wname], sgn, wm, target, step_info, missing)
     dt = step_info[:dt]
-    delta = abs(val - obs)
-    mismatch = least_squares ? delta : delta^wm.exponent
+    delta = val - obs
+    mismatch = least_squares ? delta : abs(delta)^wm.exponent
     added_value = dt*w_for_step*mismatch
     if !ismissing(logger.data)
         start = stop = step_info[:substep_global]

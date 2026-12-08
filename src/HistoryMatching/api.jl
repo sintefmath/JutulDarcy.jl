@@ -14,11 +14,12 @@ argument. Sum is generally faster to compute, but may be more sensitive to sharp
 gradients. Cumulative matches are only available for the global option.
 
 Set `least_squares = true` to create a [`LocalLeastSquaresHistoryMatchObjective`](@ref).
-It returns a vector of absolute, unsquared misfits instead of a scalar sum. Each
+It returns a vector of signed, unsquared misfits instead of a scalar sum. Each
 requested well/quantity has its own entry, including when there is only one
 match. Time normalization makes its squared norm agree with the quadratic
-scalar objective for weighted misfits of constant magnitude. The residuals are
-time-averaged absolute misfits, so errors of opposite sign cannot cancel.
+scalar objective for constant weighted misfits. The signed residuals are
+summed over time, so errors of opposite sign can cancel; no absolute-value kinks
+are introduced before aggregation.
 `least_squares = true` cannot be combined with `is_global = true`.
 
 For scalar objectives, the mismatch is written as (for each matched well):
@@ -109,7 +110,7 @@ Add a well match to the history match object `hm_obj` for the well with name
   roughly dimensionless.
 - `exponent`: Exponent for the mismatch calculation. Default is `2.0` (squared
   difference). Ignored by `LocalLeastSquaresHistoryMatchObjective`, which always
-  returns absolute, unsquared misfits.
+  returns signed, unsquared misfits.
 """
 function match_well!(hm::HistoryMatch, name::Union{String, Symbol}, quantity::Union{String, Symbol};
         weight::Union{Float64, Vector{Float64}} = 1.0,

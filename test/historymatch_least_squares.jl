@@ -37,11 +37,11 @@ using JutulDarcy.HistoryMatching
     @test_throws "does not support periods" history_match_objective(case; least_squares = true, periods = [3.0])
 
     # Integrated residuals use sqrt(total_scale/total_time) normalization.
-    # The exponent must not turn an unsquared residual into a higher power.
+    # The exponent must not turn a signed residual into a power or abs.
     match_injectors!(obj, :bhp; data = [210.0, 210.0], t = times,
         weight = [2.0, 0.5], scale = 0.25, exponent = 3.0)
     count = obj.evaluation_count[]
-    @test obj(model, state, 2.0, step_info, forces) ≈ [30.0]/sqrt(18.0)
+    @test obj(model, state, 2.0, step_info, forces) ≈ [-30.0]/sqrt(18.0)
     @test obj.evaluation_count[] == count + 1
 
     # Register rate before BHP: output order stays grouped by quantity. Producer
@@ -49,9 +49,9 @@ using JutulDarcy.HistoryMatching
     match_producers!(obj, :rate; data = [2.5, 2.5], t = times, weight = 3.0, scale = 0.1)
     HistoryMatching.match_well!(obj, :Producer, :bhp; is_injector = false,
         data = [95.0, 95.0], t = times, scale = 0.2)
-    expected = [30.0, 6.0, 0.9]/sqrt(18.0)
+    expected = [-30.0, 6.0, 0.9]/sqrt(18.0)
     @test obj(model, state, 2.0, step_info, forces) ≈ expected
-    @test Jutul.evaluate_objective(obj, model, [state, state], [2.0, 3.0], forces) ≈ [41.25, 15.0, 2.25]/sqrt(18.0)
+    @test Jutul.evaluate_objective(obj, model, [state, state], [2.0, 3.0], forces) ≈ [-41.25, 15.0, 2.25]/sqrt(18.0)
     @test_throws "Cumulative well matches are not supported for LocalLeastSquaresHistoryMatchObjective." match_producers!(obj, :cumulative_oil)
     @test_throws "Weight vector length must match" match_injectors!(obj, :bhp; data = [210.0, 210.0], t = times, weight = [1.0])
 
@@ -59,14 +59,14 @@ using JutulDarcy.HistoryMatching
         repeated = history_match_objective(case; least_squares = true, scale = 1.0)
         match_producers!(repeated, :bhp; data = [90.0, 90.0], t = times, scale = 1.0)
         match_producers!(repeated, :bhp; data = [110.0, 110.0], t = times, scale = 2.0)
-        @test repeated(model, state, 2.0, step_info, forces) ≈ [20.0, 40.0]/sqrt(6.0)
+        @test repeated(model, state, 2.0, step_info, forces) ≈ [20.0, -40.0]/sqrt(6.0)
     end
 
     @testset "Automatic differentiation" begin
         residuals = x -> obj(model, state_from_values(x), 2.0, step_info, forces)
         jac = ForwardDiff.jacobian(residuals, x)
         reference = zeros(3, 4)
-        reference[1, injector] = -3.0
+        reference[1, injector] = 3.0
         reference[2, producer] = 1.2
         reference[3, 2 + producer] = -1.8
         @test jac ≈ reference/sqrt(18.0)
@@ -79,7 +79,7 @@ using JutulDarcy.HistoryMatching
         log = obj.match.logger.data
         @test length(log[:Injector]) == 1
         @test length(log[:Producer]) == 2
-        @test only(log[:Injector]).value ≈ 10.0
+        @test only(log[:Injector]).value ≈ -10.0
         @test [entry.value for entry in log[:Producer]] ≈ [2.0, 0.3]
         obj.match.logger.data = missing
         scalar = HistoryMatching.SumHistoryMatchObjective(obj.match, Ref(0))
