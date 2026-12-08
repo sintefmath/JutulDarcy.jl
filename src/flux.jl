@@ -14,12 +14,37 @@ end
 end
 
 @inline function component_mass_fluxes!(q, face, state, model, flux_type, kgrad, upw)
-    phase_fluxes = darcy_phase_mass_fluxes(face, state, model, flux_type, kgrad, upw)
+    dpot = darcy_permeability_potential_differences(face, state, model, flux_type, kgrad, upw)
+    return two_point_component_mass_fluxes!(q, state, state, model, upw, dpot)
+end
+
+"""
+    two_point_component_mass_fluxes!(q, state_l, state_r, model, upw, dpot)
+
+Advective component mass fluxes over a connection between cell `upw.left` of
+`state_l` and cell `upw.right` of `state_r`, for the phase potential differences
+`dpot` (see [`two_point_potential_differences`](@ref)). For an internal face both
+states are the same. Upwinded quantities are only read on the upwind side.
+Should return a `StaticVector` with one entry per component.
+"""
+@inline function two_point_component_mass_fluxes!(q, state_l, state_r, model, upw, dpot)
+    phase_fluxes = two_point_phase_mass_fluxes(state_l, state_r, model, upw, dpot)
     for ph in eachindex(phase_fluxes)
         q_ph = phase_fluxes[ph]
         @inbounds q = setindex(q, q_ph, ph)
     end
     return q
+end
+
+"""
+    two_point_phase_mass_fluxes(state_l, state_r, model, upw, dpot, phases = eachphase(model.system))
+
+Phase mass fluxes over a connection between cell `upw.left` of `state_l` and
+cell `upw.right` of `state_r` for the phase potential differences `dpot`.
+"""
+@inline function two_point_phase_mass_fluxes(state_l, state_r, model, upw, dpot, phases = eachphase(model.system))
+    F(phase) = two_point_phase_mass_flux(state_l, state_r, phase, upw, dpot[phase])
+    return map(F, phases)
 end
 
 @inline function darcy_phase_mass_fluxes(face, state, model, flux_type, kgrad, upw, phases = eachphase(model.system))
@@ -57,9 +82,8 @@ face both states are the same. The mass mobility is taken from the upwind side.
         rho_r = state_r.PhaseMassDensities
         λ_l = state_l.PhaseMobilities
         λ_r = state_r.PhaseMobilities
-        F_l = cell -> @inbounds λ_l[phase, cell]*rho_l[phase, cell]
-        F_r = cell -> @inbounds λ_r[phase, cell]*rho_r[phase, cell]
-        ρλ_f = two_point_upwind(upw, F_l, F_r, Q)
+        F = ((λ, rho), cell) -> @inbounds λ[phase, cell]*rho[phase, cell]
+        ρλ_f = two_point_upwind(upw, F, (λ_l, rho_l), (λ_r, rho_r), Q)
     end
     return ρλ_f*Q
 end
@@ -214,18 +238,55 @@ values are stored in `X_l` and `X_r`. For an internal face both are the same.
 end
 
 """
-    two_point_upwind(upw, F_l, F_r, q)
+    two_point_upwind(upw, F, x_l, x_r, q)
 
-Single-point upwinding over a connection between two cells: evaluates `F_r` at
-the right cell if `q` is negative and `F_l` at the left cell otherwise. Only the
-upwind side is evaluated.
+Single-point upwinding over a connection between two cells: evaluates
+`F(x_r, upw.right)` if `q` is negative and `F(x_l, upw.left)` otherwise, where
+`x_l` and `x_r` hold the values of the left and right cell (for example the
+arrays of a property in the left and right state). Only the upwind side is
+evaluated.
 """
-@inline function two_point_upwind(upw::SPU, F_l, F_r, q)
+@inline function two_point_upwind(upw::SPU, F, x_l, x_r, q)
     if q < zero(q)
-        return F_r(upw.right)
+        x, cell = x_r, upw.right
     else
-        return F_l(upw.left)
+        x, cell = x_l, upw.left
     end
+    return F(x, cell)
+end
+
+@inline function two_point_upwind(upw, F, x_l, x_r, q)
+    # Other upwind discretizations (e.g. WENO) use a stencil of cells and are
+    # only used on internal faces, where both sides are the same.
+    G(cell) = F(x_l, cell)
+    return upwind(upw, G, q)
+end
+
+"""
+    two_point_cell_upwind(upw, X_l, X_r, q)
+
+Single-point upwinding of the cell values `X_l` (left cell) and `X_r` (right
+cell) over a connection between two cells, see [`two_point_upwind`](@ref).
+"""
+@inline function two_point_cell_upwind(upw, X_l::AbstractVector, X_r::AbstractVector, q)
+    F(X, cell) = @inbounds X[cell]
+    return two_point_upwind(upw, F, X_l, X_r, q)
+end
+
+@inline function two_point_cell_upwind(upw, X_l::AbstractVector{T}, X_r::AbstractVector{T}, q) where T<:Jutul.AdjointsDI.SparseConnectivityTracer.Dual
+    # Type overload for adjoints - only pattern matters
+    return X_l[upw.left] + X_r[upw.right]
+end
+
+"""
+    two_point_phase_face_average(X_l, X_r, tpfa, phase)
+
+Arithmetic average of a phase property over a connection between cell
+`tpfa.left` of `X_l` and cell `tpfa.right` of `X_r`.
+"""
+@inline function two_point_phase_face_average(X_l, X_r, tpfa, phase)
+    l, r = Jutul.cell_pair(tpfa)
+    return 0.5*(@inbounds(X_r[phase, r]) + @inbounds(X_l[phase, l]))
 end
 
 @inline function phase_upwind(upw, m::AbstractMatrix, phase::Integer, q)
@@ -239,9 +300,8 @@ end
 end
 
 @inline function phase_upwind(upw, m_l::AbstractMatrix, m_r::AbstractMatrix, phase::Integer, q)
-    F_l(cell) = @inbounds m_l[phase, cell]
-    F_r(cell) = @inbounds m_r[phase, cell]
-    return two_point_upwind(upw, F_l, F_r, q)
+    F(m, cell) = @inbounds m[phase, cell]
+    return two_point_upwind(upw, F, m_l, m_r, q)
 end
 
 @inline function phase_upwind(upw, m_l::AbstractMatrix{T}, m_r::AbstractMatrix{T}, phase::Integer, q) where T<:Jutul.AdjointsDI.SparseConnectivityTracer.Dual

@@ -739,29 +739,42 @@ relative_rms_difference(a, b) = sqrt(sum(((a .- b) ./ a) .^ 2) / length(a))
         @test relative_rms_difference(r.state_fd[:Pressure], r.state_dfm[:Pressure]) < 1e-3
     end
 
-    @testset "fracture-matrix connection state" begin
-        # The connection is a face between local cell 1 (matrix) and local cell
-        # 2 (fracture) of a combined state
+    @testset "fracture-matrix two-point connection" begin
+        # Matrix cell 2 (left, matrix state) connected to fracture cell 3
+        # (right, fracture state)
         mc, fc = [2], [3]
         state_m = (Pressure = [1.0, 2.0], Saturations = [0.1 0.2; 0.9 0.8],
+            PhaseMassDensities = [1000.0 1010.0; 700.0 710.0],
+            PhaseMobilities = [1.0 2.0; 3.0 4.0],
             PermeabilityMultiplier = [1.0, 0.5])
         state_f = (Pressure = [3.0, 4.0, 5.0], Saturations = [0.3 0.4 0.5; 0.7 0.6 0.5],
-            FractureMatrixTransmissibility = [2.0], FractureMatrixGravityDifference = [-1.0])
+            PhaseMassDensities = [1001.0 1002.0 1020.0; 701.0 702.0 720.0],
+            PhaseMobilities = [5.0 6.0 7.0; 8.0 9.0 10.0],
+            FractureMatrixTransmissibility = [2.0], FractureMatrixGravityDifference = [-0.001])
         ct = JutulDarcy.MatrixFromFractureFlowCT(mc, fc)
-        s = JutulDarcy.fracture_matrix_connection_state(ct, 1, state_m, state_f)
-        @test s.Pressure == [2.0, 5.0]
-        @test s.Saturations == [0.2 0.5; 0.8 0.5]
+        tpfa, upw, T, gΔz = JutulDarcy.fracture_matrix_connection(ct, 1, state_m, state_f)
+        @test Jutul.cell_pair(tpfa) == (2, 3)
+        @test Jutul.cell_pair(upw) == (2, 3)
         # Only the matrix permeability multiplier applies
-        @test s.Transmissibilities[1] == 1.0
-        @test s.TwoPointGravityDifference[1] == -1.0
-        @test s.RockThermalConductivities[1] == 0.0
-        @test haskey(s, :Saturations)
-        @test !haskey(s, :PermeabilityMultiplier)
-        @test !haskey(s, :FractureMatrixTransmissibility)
-        @test !haskey(s, :LiquidDiffusivities)
-        # Gravity sign follows the internal faces: g*(z_left - z_right)
-        kgrad, upw = JutulDarcy.fracture_matrix_connection_discretization()
-        @test Jutul.gradient(s.Pressure, kgrad) == 3.0
+        @test T == 1.0
+        @test gΔz == -0.001
+        @test JutulDarcy.two_point_gradient(state_m.Pressure, state_f.Pressure, tpfa) == 3.0
+
+        model = (system = ImmiscibleSystem((AqueousPhase(), LiquidPhase())),)
+        dpot = JutulDarcy.two_point_potential_differences(state_m, state_f, model, tpfa, T, gΔz)
+        ρ_avg = (0.5*(1020.0 + 1010.0), 0.5*(720.0 + 710.0))
+        @test dpot[1] ≈ -T*(3.0 + gΔz*ρ_avg[1])
+        @test dpot[2] ≈ -T*(3.0 + gΔz*ρ_avg[2])
+        q = JutulDarcy.two_point_component_mass_fluxes!(zero(Jutul.StaticArrays.SVector{2, Float64}),
+            state_m, state_f, model, upw, dpot)
+        # Flow from the fracture into the matrix: fracture values are upwind
+        @test all(dpot .< 0)
+        @test q[1] ≈ 1020.0*7.0*dpot[1]
+        @test q[2] ≈ 720.0*10.0*dpot[2]
+        # The same state on both sides gives the internal face flux
+        q_m = JutulDarcy.two_point_component_mass_fluxes!(zero(Jutul.StaticArrays.SVector{2, Float64}),
+            state_m, state_m, model, Jutul.SPU(1, 2), dpot)
+        @test q_m[1] ≈ 1010.0*2.0*dpot[1]
     end
 
     @testset "cross-shaped fracture network model" begin
