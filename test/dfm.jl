@@ -807,6 +807,37 @@ relative_rms_difference(a, b) = sqrt(sum(((a .- b) ./ a) .^ 2) / length(a))
         @test ct_well.well_cells == wc
     end
 
+    @testset "matrix-fracture cross terms on subdomains" begin
+        d = setup_simple_dfm()
+        model = JutulDarcy.setup_fractured_reservoir_model(d.matrix, d.fractures, :geothermal;
+            thermal = true)
+        rmodel = model.models[:Reservoir]
+        fmodel = model.models[:Fractures]
+        map_f = Jutul.global_map(fmodel.domain)
+        @test map_f isa Jutul.TrivialGlobalMap
+        nc = number_of_cells(rmodel.domain)
+        for T in (JutulDarcy.MatrixFromFractureFlowCT, JutulDarcy.MatrixFromFractureThermalCT)
+            ctp = only(filter(x -> x.cross_term isa T, model.cross_terms))
+            ct = ctp.cross_term
+            # Subdomain with all connected matrix cells, numbered differently
+            # from the global model
+            cells = sort(union(ct.matrix_cells, 1:2:nc))
+            @test length(cells) < nc
+            subres = Jutul.submodel(rmodel, cells)
+            map_r = Jutul.global_map(subres.domain)
+            sub_ct = Jutul.subcrossterm(ct, ctp, subres, fmodel, map_r, map_f, nothing)
+            @test sub_ct isa T
+            @test sub_ct.matrix_cells != ct.matrix_cells
+            @test map(c -> Jutul.global_cell(c, map_r), sub_ct.matrix_cells) == ct.matrix_cells
+            @test sub_ct.fracture_cells == ct.fracture_cells
+            # Connected matrix cells outside the subdomain is an error
+            cells_missing = setdiff(1:nc, ct.matrix_cells[1:1])
+            subres_missing = Jutul.submodel(rmodel, cells_missing)
+            @test_throws ErrorException Jutul.subcrossterm(ct, ctp, subres_missing, fmodel,
+                Jutul.global_map(subres_missing.domain), map_f, nothing)
+        end
+    end
+
     @testset "DFM parameter types" begin
         # FractureMatrixTransmissibility
         fmt = JutulDarcy.FractureMatrixTransmissibility()

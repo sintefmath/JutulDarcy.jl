@@ -200,16 +200,9 @@ Base.@propagate_inbounds function Base.getindex(v::FractureMatrixCellValues{<:An
     return ifelse(cell == 1, x_m, x_f)
 end
 
-function Jutul.subcrossterm(ct::MatrixFromFractureFlowCT, ctp, m_t, m_s, map_res::Jutul.FiniteVolumeGlobalMap, map_frac::Jutul.FiniteVolumeGlobalMap, partition)
-    mc = ct.matrix_cells[ctp]
-    fc = ct.fracture_cells[ctp]
-    T = ct.connection_strength[ctp]
-    gdz = ct.gravity_potential[ctp]
-
-    mc_local = map(c -> Jutul.local_cell(c, map_res), mc)
-    fc_local = map(c -> Jutul.local_cell(c, map_frac), fc)
-
-    return MatrixFromFractureFlowCT(mc_local, fc_local, T, gdz)
+function Jutul.subcrossterm(ct::MatrixFromFractureFlowCT, ctp, m_t, m_s, map_res::Jutul.FiniteVolumeGlobalMap, ::Jutul.TrivialGlobalMap, partition)
+    mc, fc = matrix_fracture_subcrossterm_cells(ct, map_res)
+    return MatrixFromFractureFlowCT(mc, fc)
 end
 
 struct MatrixFromFractureThermalCT{I<:AbstractVector, T<:AbstractVector} <: AbstractMatrixFromFractureCT
@@ -250,17 +243,30 @@ function update_cross_term_in_entity!(out, i,
     return out
 end
 
-function Jutul.subcrossterm(ct::MatrixFromFractureThermalCT, ctp, m_t, m_s, map_res::Jutul.FiniteVolumeGlobalMap, map_frac::Jutul.FiniteVolumeGlobalMap, partition)
-    mc = ct.matrix_cells[ctp]
-    fc = ct.fracture_cells[ctp]
-    T = ct.connection_strength[ctp]
-    T_th = ct.connection_strength_thermal[ctp]
-    gdz = ct.gravity_potential[ctp]
+function Jutul.subcrossterm(ct::MatrixFromFractureThermalCT, ctp, m_t, m_s, map_res::Jutul.FiniteVolumeGlobalMap, ::Jutul.TrivialGlobalMap, partition)
+    mc, fc = matrix_fracture_subcrossterm_cells(ct, map_res)
+    return MatrixFromFractureThermalCT(mc, fc)
+end
 
-    mc_local = map(c -> Jutul.local_cell(c, map_res), mc)
-    fc_local = map(c -> Jutul.local_cell(c, map_frac), fc)
+"""
+    matrix_fracture_subcrossterm_cells(ct, map_res)
 
-    return MatrixFromFractureThermalCT(mc_local, fc_local, T, T_th, gdz)
+Matrix and fracture cells of a matrix-fracture cross term for a subdomain of the
+reservoir with global map `map_res`. The fracture model is included as a whole
+in a subdomain (as wells are), so all connections are kept in their original
+order: the connection parameters of the fracture model are indexed by
+connection. Only the matrix cells are renumbered, and these must all be interior
+cells of the subdomain.
+"""
+function matrix_fracture_subcrossterm_cells(ct::AbstractMatrixFromFractureCT, map_res::Jutul.FiniteVolumeGlobalMap)
+    mc = map(ct.matrix_cells) do c
+        c_l = get(map_res.global_to_local, c, nothing)
+        if isnothing(c_l) || isnothing(Jutul.interior_cell(c_l, map_res))
+            error("Matrix cell $c connected to a fracture is not an interior cell of the subdomain. All matrix cells connected to fractures must be in the same subdomain as the fractures.")
+        end
+        c_l
+    end
+    return (mc, copy(ct.fracture_cells))
 end
 
 struct FracturesFromWellFlowCT{I<:AbstractVector} <: AbstractReservoirFromWellCT
