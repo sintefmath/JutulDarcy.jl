@@ -1,0 +1,34 @@
+using Jutul, JutulDarcy, GeoEnergyIO, GLMakie
+data_pth = joinpath(GeoEnergyIO.test_input_file_path("SPE1"), "SPE1.DATA")
+data = parse_data_file(data_pth);
+case = setup_case_from_data_file(data);
+
+opt_problem = setup_reservoir_dict_optimization(case, use_multipliers = true)
+free_optimization_parameter!(opt_problem, "parameters.multiplier_pore_volume", abs_min = 0.1, abs_max = 10.0)
+
+prm = opt_problem.parameters
+
+prm_truth = deepcopy(opt_problem.parameters)
+prm_truth[:parameters][:multiplier_pore_volume] .= 5*rand()
+
+case_truth = opt_problem.setup_function(prm_truth)
+result_truth = simulate_reservoir(case_truth)
+# ws, states = simulate_reservoir(case_truth)
+##
+import JutulDarcy.HistoryMatching: match_well!, history_match_objective, match_injectors!, match_producers!
+obj_qn = history_match_objective(case, result_truth)
+obj_gn = history_match_objective(case, result_truth, least_squares = true)
+
+for obj in [obj_qn, obj_gn]
+    match_injectors!(obj, :bhp)
+    match_producers!(obj, :bhp)
+    match_producers!(obj, :grat)
+    display(obj)
+end
+
+##
+opt_problem_qn = deepcopy(opt_problem)
+prm_qn = optimize_reservoir(opt_problem_qn, obj_qn)
+##
+opt_problem_gn = deepcopy(opt_problem)
+prm_gn = optimize_reservoir(opt_problem_gn, obj_gn, least_squares = true)

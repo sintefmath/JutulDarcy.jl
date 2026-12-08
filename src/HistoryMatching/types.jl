@@ -160,6 +160,41 @@ end
 
 Jutul.objective_depends_on_parameters(::SumHistoryMatchObjective) = false
 
+"""
+    LocalLeastSquaresHistoryMatchObjective(match::HistoryMatch)
+
+Local history-match objective returning a vector of signed, unsquared misfits,
+one entry per requested well/quantity. Weights, quantity scales, timestep
+lengths, and the history match's total scale are retained: each entry is `dt *
+total_scale * weight * scale * (sim - obs)`, with production rates expressed as
+positive production. Entries are ordered by well type (injectors, then
+producers) and quantity; within a quantity they follow match insertion order.
+Jutul sums the vector contributions over timesteps. Empty and single-match
+objectives also return vectors. The `exponent` setting is ignored for this
+objective. Note that this objective is intended for use with Levenberg-Marquardt
+or other least-squares optimizers, and is not suitable for use with optimizers
+that expect a scalar objective.
+
+Use `history_match_objective(case, observations; least_squares = true)` to set up
+this objective. Periods and cumulative quantities require a global objective.
+"""
+struct LocalLeastSquaresHistoryMatchObjective <: Jutul.AbstractSumObjective
+    match::HistoryMatch
+    evaluation_count
+end
+
+function LocalLeastSquaresHistoryMatchObjective(hm::HistoryMatch)
+    ismissing(hm.periods) || error("LocalLeastSquaresHistoryMatchObjective does not support periods.")
+    return LocalLeastSquaresHistoryMatchObjective(hm, Ref(0))
+end
+
+function Base.show(io::IO, obj::LocalLeastSquaresHistoryMatchObjective)
+    println(io, "LocalLeastSquaresHistoryMatchObjective")
+    Base.show(io, obj.match)
+end
+
+Jutul.objective_depends_on_parameters(::LocalLeastSquaresHistoryMatchObjective) = false
+
 function Base.show(io::IO, hm::HistoryMatch)
     tstr = Jutul.get_tstr(sum(hm.case.dt))
     print(io, "HistoryMatch objective covering case with $tstr total simulation time\n")
@@ -195,5 +230,5 @@ function Base.show(io::IO, hm::HistoryMatch)
 end
 
 
-const HistoryMatchObjective = Union{GlobalHistoryMatchObjective, SumHistoryMatchObjective}
+const HistoryMatchObjective = Union{GlobalHistoryMatchObjective, SumHistoryMatchObjective, LocalLeastSquaresHistoryMatchObjective}
 

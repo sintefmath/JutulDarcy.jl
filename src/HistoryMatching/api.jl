@@ -13,7 +13,13 @@ objective can be either global or sum, depending on the `is_global` keyword
 argument. Sum is generally faster to compute, but may be more sensitive to sharp
 gradients. Cumulative matches are only available for the global option.
 
-The objective is written as (for each well that is being matched):
+Set `least_squares = true` to create a [`LocalLeastSquaresHistoryMatchObjective`](@ref).
+It returns a vector of signed, unsquared misfits instead of a scalar sum. Each
+requested well/quantity has its own entry, including when there is only one
+match. The complete objective sums these vector contributions over timesteps.
+`least_squares = true` cannot be combined with `is_global = true`.
+
+For scalar objectives, the mismatch is written as (for each matched well):
 
     `f(x) = sum_i w_i * (sim_i(x) - obs_i)^n` (n defaults to 2)
 
@@ -26,6 +32,7 @@ object. You must first instantiate a history match object with
 """
 function history_match_objective(case::JutulCase, states_or_reservoir_result = missing, summary = missing;
         is_global::Bool = false,
+        least_squares::Bool = false,
         kwarg...
     )
     # The matching type is the same for both global and sum objectives, but the
@@ -36,16 +43,22 @@ function history_match_objective(case::JutulCase, states_or_reservoir_result = m
         end
     end
     hm = HistoryMatch(case, states_or_reservoir_result, summary; kwarg...)
-    return history_match_objective(hm; is_global = is_global)
+    return history_match_objective(hm; is_global = is_global, least_squares = least_squares)
 end
 
 function history_match_objective(case::JutulCase, res::JutulDarcy.ReservoirSimResult; kwarg...)
     return history_match_objective(case, res.states, res.summary; kwarg...)
 end
 
-function history_match_objective(hm::HistoryMatch; is_global::Bool = true)
+function history_match_objective(hm::HistoryMatch;
+        least_squares::Bool = false,
+        is_global::Bool = !least_squares
+    )
     counter = Ref(0)
-    if is_global
+    if least_squares
+        is_global && throw(ArgumentError("Local least-squares history matching does not support is_global = true."))
+        return LocalLeastSquaresHistoryMatchObjective(hm)
+    elseif is_global
         return GlobalHistoryMatchObjective(hm, counter)
     else
         ismissing(hm.periods) || error("SumHistoryMatchObjective does not support periods.")
@@ -93,7 +106,8 @@ Add a well match to the history match object `hm_obj` for the well with name
   default scale is used based on the quantity and phase to make the value
   roughly dimensionless.
 - `exponent`: Exponent for the mismatch calculation. Default is `2.0` (squared
-  difference).
+  difference). Ignored by `LocalLeastSquaresHistoryMatchObjective`, which always
+  returns signed, unsquared misfits.
 """
 function match_well!(hm::HistoryMatch, name::Union{String, Symbol}, quantity::Union{String, Symbol};
         weight::Union{Float64, Vector{Float64}} = 1.0,
@@ -102,6 +116,7 @@ function match_well!(hm::HistoryMatch, name::Union{String, Symbol}, quantity::Un
         t = missing,
         scale = missing,
         is_sum_objective::Bool = false,
+        is_least_squares::Bool = false,
         exponent::Float64 = 2.0
     )
     exponent > 0.0 || error("Exponent must be positive.")
@@ -247,7 +262,9 @@ function match_well!(hm::HistoryMatch, name::Union{String, Symbol}, quantity::Un
             error("Unsupported quantity '$quantity' for producer well match.")
         end
     end
-    if is_sum_objective && is_cumulative
+    if is_least_squares && is_cumulative
+        error("Cumulative well matches are not supported for LocalLeastSquaresHistoryMatchObjective.")
+    elseif is_sum_objective && is_cumulative
         error("Cumulative well matches are not supported for SumHistoryMatchObjective.")
     end
     data = get_well_data(hm, name, quantity, data, t)
@@ -329,13 +346,19 @@ function match_producers!(hm::HistoryMatch, quantity::Union{String, Symbol}, wel
 end
 
 function match_injectors!(obj::HistoryMatchObjective, arg...; kwarg...)
-    return match_injectors!(obj.match, arg...; kwarg..., is_sum_objective = obj isa SumHistoryMatchObjective)
+    return match_injectors!(obj.match, arg...; kwarg...,
+        is_sum_objective = obj isa SumHistoryMatchObjective,
+        is_least_squares = obj isa LocalLeastSquaresHistoryMatchObjective)
 end
 
 function match_producers!(obj::HistoryMatchObjective, arg...; kwarg...)
-    return match_producers!(obj.match, arg...; kwarg..., is_sum_objective = obj isa SumHistoryMatchObjective)
+    return match_producers!(obj.match, arg...; kwarg...,
+        is_sum_objective = obj isa SumHistoryMatchObjective,
+        is_least_squares = obj isa LocalLeastSquaresHistoryMatchObjective)
 end
 
 function match_well!(obj::HistoryMatchObjective, arg...; kwarg...)
-    return match_well!(obj.match, arg...; kwarg..., is_sum_objective = obj isa SumHistoryMatchObjective)
+    return match_well!(obj.match, arg...; kwarg...,
+        is_sum_objective = obj isa SumHistoryMatchObjective,
+        is_least_squares = obj isa LocalLeastSquaresHistoryMatchObjective)
 end

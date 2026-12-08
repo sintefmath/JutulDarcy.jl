@@ -1,19 +1,20 @@
-function (local_obj::SumHistoryMatchObjective)(model, state, dt, step_info, forces)
+function (local_obj::Union{SumHistoryMatchObjective, LocalLeastSquaresHistoryMatchObjective})(model, state, dt, step_info, forces)
     local_obj.evaluation_count[] += 1
     hm = local_obj.match
     ctrls = forces[:Facility].control
     fmodel = model[:Facility]
     fstate = state[:Facility]
 
-    val = get_step_mismatch_contributions(hm, fmodel, fstate, ctrls, step_info)
+    val = get_step_mismatch_contributions(hm, fmodel, fstate, ctrls, step_info;
+        least_squares = local_obj isa LocalLeastSquaresHistoryMatchObjective)
     return val*hm.total_scale
 end
 
 
-function get_step_mismatch_contributions(hm, fmodel, fstate, ctrls, step_info)
+function get_step_mismatch_contributions(hm, fmodel, fstate, ctrls, step_info; least_squares = false)
     val = 0.0
     function eval_match(x, sgn, target)
-        return weighted_mismatch_for_step(hm.logger, x, fmodel, fstate, ctrls, sgn, Val(target), step_info)
+        return weighted_mismatch_for_step(hm.logger, x, fmodel, fstate, ctrls, sgn, Val(target), step_info; least_squares)
     end
     inj_sgn = 1.0
     prod_sgn = -1.0
@@ -38,6 +39,12 @@ function get_step_mismatch_contributions(hm, fmodel, fstate, ctrls, step_info)
     wgr_prod = eval_match(hm.producer_water_gas_ratio, no_sgn, JutulDarcy.WaterGasRatioTarget(-1.0))
     glr_prod = eval_match(hm.producer_gas_liquid_ratio, no_sgn, JutulDarcy.GasLiquidRatioTarget(-1.0))
 
+    if least_squares
+        return vcat(bhp_inj, rate_inj, orat_inj, wrat_inj, grat_inj,
+            bhp_prod, rate_prod, grat_prod, orat_prod, lrat_prod, wrat_prod,
+            wcut_prod, gor_prod, wgr_prod, glr_prod)
+    end
+
     pressures = bhp_inj + bhp_prod
     inj_rates = rate_inj + orat_inj + wrat_inj + grat_inj
     prod_rates = rate_prod + grat_prod + orat_prod + lrat_prod + wrat_prod
@@ -54,23 +61,36 @@ function get_step_mismatch_contributions(hm, fmodel, fstate, ctrls, step_info)
 
 end
 
-function weighted_mismatch_for_step(logger, matches::Vector{WellMatch}, fmodel, fstate, ctrls, sgn, ::Val{target}, step_info) where target
+function weighted_mismatch_for_step(logger, matches::Vector{WellMatch}, fmodel, fstate, ctrls, sgn, target::Val, step_info;
+        least_squares = false
+    )
+    if least_squares
+        isempty(matches) && return Float64[]
+        return map(wm -> weighted_mismatch_for_step(logger, wm, fmodel, fstate, ctrls, sgn, target, step_info; least_squares), matches)
+    end
     out = 0.0
     for wm in matches
-        wname = wm.name
-        val, obs, w_for_step = mismatch_for_step(fmodel, fstate, ctrls[wname], sgn, wm, target, step_info, missing)
-        dt = step_info[:dt]
-        squared_delta = w_for_step*abs(val - obs)^wm.exponent
-        added_value = dt*squared_delta
-        if !ismissing(logger.data)
-            start = stop = step_info[:substep_global]
-            if !haskey(logger.data, wname)
-                logger.data[wname] = []
-            end
-            tsym = JutulDarcy.translate_target_to_symbol(target)
-            push!(logger.data[wname], (start = start, stop = stop, target = tsym, value = added_value, is_cumulative = false, dt = dt, w = w_for_step))
-        end
-        out += added_value
+        out += weighted_mismatch_for_step(logger, wm, fmodel, fstate, ctrls, sgn, target, step_info)
     end
     return out
+end
+
+function weighted_mismatch_for_step(logger, wm::WellMatch, fmodel, fstate, ctrls, sgn, ::Val{target}, step_info;
+        least_squares = false
+    ) where target
+    wname = wm.name
+    val, obs, w_for_step = mismatch_for_step(fmodel, fstate, ctrls[wname], sgn, wm, target, step_info, missing)
+    dt = step_info[:dt]
+    delta = val - obs
+    mismatch = least_squares ? delta : abs(delta)^wm.exponent
+    added_value = dt*w_for_step*mismatch
+    if !ismissing(logger.data)
+        start = stop = step_info[:substep_global]
+        if !haskey(logger.data, wname)
+            logger.data[wname] = []
+        end
+        tsym = JutulDarcy.translate_target_to_symbol(target)
+        push!(logger.data[wname], (start = start, stop = stop, target = tsym, value = added_value, is_cumulative = false, dt = dt, w = w_for_step))
+    end
+    return added_value
 end
