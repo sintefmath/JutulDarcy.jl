@@ -39,14 +39,27 @@ end
     if ismissing(Q)
         Q = darcy_permeability_potential_differences(face, state, model, flux_type, kgrad, upw, phase)[1]
     end
-    if haskey(state, :PhaseMassMobilities)
-        ρλ = state.PhaseMassMobilities
-        ρλ_f = phase_upwind(upw, ρλ, phase, Q)
+    return two_point_phase_mass_flux(state, state, phase, upw, Q)
+end
+
+"""
+    two_point_phase_mass_flux(state_l, state_r, phase, upw, Q)
+
+Mass flux of `phase` for the potential difference `Q` over a connection between
+cell `upw.left` of `state_l` and cell `upw.right` of `state_r`. For an internal
+face both states are the same. The mass mobility is taken from the upwind side.
+"""
+@inline function two_point_phase_mass_flux(state_l, state_r, phase, upw, Q)
+    if haskey(state_l, :PhaseMassMobilities)
+        ρλ_f = phase_upwind(upw, state_l.PhaseMassMobilities, state_r.PhaseMassMobilities, phase, Q)
     else
-        rho = state.PhaseMassDensities
-        λ = state.PhaseMobilities
-        F = cell -> @inbounds λ[phase, cell]*rho[phase, cell]
-        ρλ_f = upwind(upw, F, Q)
+        rho_l = state_l.PhaseMassDensities
+        rho_r = state_r.PhaseMassDensities
+        λ_l = state_l.PhaseMobilities
+        λ_r = state_r.PhaseMobilities
+        F_l = cell -> @inbounds λ_l[phase, cell]*rho_l[phase, cell]
+        F_r = cell -> @inbounds λ_r[phase, cell]*rho_r[phase, cell]
+        ρλ_f = two_point_upwind(upw, F_l, F_r, Q)
     end
     return ρλ_f*Q
 end
@@ -85,13 +98,25 @@ end
     )
     T_f = effective_transmissibility(state, face, kgrad)
     gΔz = effective_gravity_difference(state, face, kgrad)
-    pc, ref_index = capillary_pressure(model, state)
+    return two_point_potential_differences(state, state, model, kgrad, T_f, gΔz, phases)
+end
 
-    ∇p = pressure_gradient(state, kgrad)
+"""
+    two_point_potential_differences(state_l, state_r, model, tpfa, T_f, gΔz, phases = eachphase(model.system))
+
+Phase potential differences times transmissibility `T_f` over a connection
+between cell `tpfa.left` of `state_l` and cell `tpfa.right` of `state_r`, with
+gravity difference `gΔz`. For an internal face both states are the same.
+"""
+@inline function two_point_potential_differences(state_l, state_r, model, tpfa::TPFA, T_f, gΔz, phases = eachphase(model.system))
+    pc_l, ref_index = capillary_pressure(model, state_l)
+    pc_r, = capillary_pressure(model, state_r)
+
+    ∇p = two_point_gradient(state_l.Pressure, state_r.Pressure, tpfa)
 
     @inline function phase_pot(phase)
-        Δpc = capillary_gradient(pc, kgrad, phase, ref_index)
-        ρ_avg = face_average_density(model, state, kgrad, phase)
+        Δpc = two_point_capillary_gradient(pc_l, pc_r, tpfa.left, tpfa.right, phase, ref_index)
+        ρ_avg = two_point_face_average_density(model, state_l, state_r, tpfa, phase)
         return -T_f*(∇p + Δpc + gΔz*ρ_avg)
     end
     return map(phase_pot, phases)
@@ -138,19 +163,29 @@ end
 end
 
 @inline function face_average_density(model, state, tpfa, phase, ρ = state.PhaseMassDensities)
-    return phase_face_average(ρ, tpfa, phase)
+    return two_point_face_average_density(model, state, state, tpfa, phase, ρ, ρ)
 end
 
-@inline function face_average_density(model::Union{CompositionalModel, StandardBlackOilModel}, state, tpfa, phase, ρ = state.PhaseMassDensities)
+"""
+    two_point_face_average_density(model, state_l, state_r, tpfa, phase, ρ_l = state_l.PhaseMassDensities, ρ_r = state_r.PhaseMassDensities)
+
+Density of `phase` used for the gravity term over a connection between cell
+`tpfa.left` of `state_l` and cell `tpfa.right` of `state_r`.
+"""
+@inline function two_point_face_average_density(model, state_l, state_r, tpfa, phase, ρ_l = state_l.PhaseMassDensities, ρ_r = state_r.PhaseMassDensities)
+    l, r = Jutul.cell_pair(tpfa)
+    return 0.5*(@inbounds(ρ_r[phase, r]) + @inbounds(ρ_l[phase, l]))
+end
+
+@inline function two_point_face_average_density(model::Union{CompositionalModel, StandardBlackOilModel}, state_l, state_r, tpfa, phase, ρ_left = state_l.PhaseMassDensities, ρ_right = state_r.PhaseMassDensities)
     l = tpfa.left
     r = tpfa.right
-    @inbounds ρ_l = ρ[phase, l]
-    @inbounds ρ_r = ρ[phase, r]
+    @inbounds ρ_l = ρ_left[phase, l]
+    @inbounds ρ_r = ρ_right[phase, r]
 
-    s = state.Saturations
     ϵ = MINIMUM_COMPOSITIONAL_SATURATION
-    @inbounds s_l = s[phase, l]
-    @inbounds s_r = s[phase, r]
+    @inbounds s_l = state_l.Saturations[phase, l]
+    @inbounds s_r = state_r.Saturations[phase, r]
 
     if s_l + s_r > ϵ
         ρ_avg =  (s_l*ρ_l + s_r*ρ_r)/(s_l + s_r)
@@ -167,6 +202,32 @@ end
 
 pressure_gradient(state, disc) = gradient(state.Pressure, disc)
 
+"""
+    two_point_gradient(X_l, X_r, tpfa)
+
+Difference `X_r[right] - X_l[left]` over a connection between two cells whose
+values are stored in `X_l` and `X_r`. For an internal face both are the same.
+"""
+@inline function two_point_gradient(X_l::AbstractVector, X_r::AbstractVector, tpfa)
+    l, r = Jutul.cell_pair(tpfa)
+    return @inbounds X_r[r] - X_l[l]
+end
+
+"""
+    two_point_upwind(upw, F_l, F_r, q)
+
+Single-point upwinding over a connection between two cells: evaluates `F_r` at
+the right cell if `q` is negative and `F_l` at the left cell otherwise. Only the
+upwind side is evaluated.
+"""
+@inline function two_point_upwind(upw::SPU, F_l, F_r, q)
+    if q < zero(q)
+        return F_r(upw.right)
+    else
+        return F_l(upw.left)
+    end
+end
+
 @inline function phase_upwind(upw, m::AbstractMatrix, phase::Integer, q)
     F(cell) = @inbounds m[phase, cell]
     return upwind(upw, F, q)
@@ -177,20 +238,41 @@ end
     return m[phase, upw.left] + m[phase, upw.right]
 end
 
+@inline function phase_upwind(upw, m_l::AbstractMatrix, m_r::AbstractMatrix, phase::Integer, q)
+    F_l(cell) = @inbounds m_l[phase, cell]
+    F_r(cell) = @inbounds m_r[phase, cell]
+    return two_point_upwind(upw, F_l, F_r, q)
+end
+
+@inline function phase_upwind(upw, m_l::AbstractMatrix{T}, m_r::AbstractMatrix{T}, phase::Integer, q) where T<:Jutul.AdjointsDI.SparseConnectivityTracer.Dual
+    # Type overload for adjoints - only pattern matters
+    return m_l[phase, upw.left] + m_r[phase, upw.right]
+end
+
 @inline function capillary_gradient(pc, tpfa::TPFA, ph, ph_ref)
     return capillary_gradient(pc, tpfa.left, tpfa.right, ph, ph_ref)
 end
 
-@inline function capillary_gradient(::Nothing, c_l, c_r, ph, ph_ref)
+@inline function capillary_gradient(pc, c_l, c_r, ph, ph_ref)
+    return two_point_capillary_gradient(pc, pc, c_l, c_r, ph, ph_ref)
+end
+
+"""
+    two_point_capillary_gradient(pc_l, pc_r, c_l, c_r, ph, ph_ref)
+
+Capillary pressure difference of phase `ph` relative to the reference phase over
+a connection between cell `c_l` of `pc_l` and cell `c_r` of `pc_r`.
+"""
+@inline function two_point_capillary_gradient(::Nothing, ::Nothing, c_l, c_r, ph, ph_ref)
     return 0.0
 end
 
-@inline function capillary_gradient(pc, c_l, c_r, ph, ph_ref)
+@inline function two_point_capillary_gradient(pc_l, pc_r, c_l, c_r, ph, ph_ref)
     if ph == ph_ref
-        Δp_c = zero(eltype(pc))
+        Δp_c = zero(promote_type(eltype(pc_l), eltype(pc_r)))
     else
         pos = ph - (ph > ph_ref)
-        Δp_c = @inbounds pc[pos, c_r] - pc[pos, c_l]
+        Δp_c = @inbounds pc_r[pos, c_r] - pc_l[pos, c_l]
     end
     return Δp_c
 end
