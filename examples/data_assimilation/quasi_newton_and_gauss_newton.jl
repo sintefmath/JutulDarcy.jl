@@ -1,4 +1,5 @@
 # # Quasi- and Gauss-Newton solvers
+# <tags: Blackoil, HistoryMatching, Differentiability>
 # JutulDarcy supports two built-in types of solvers for optimzation problems.
 # These solvers minimize some scalar objective function by leveraging gradients
 # of the objective with respect to the model parameters. Quasi-Newton solvers
