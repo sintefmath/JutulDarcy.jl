@@ -4,12 +4,15 @@ data = parse_data_file(data_pth);
 case = setup_case_from_data_file(data);
 
 opt_problem = setup_reservoir_dict_optimization(case, use_multipliers = true)
+
 free_optimization_parameter!(opt_problem, "parameters.multiplier_pore_volume", abs_min = 0.1, abs_max = 10.0)
+free_optimization_parameter!(opt_problem, "parameters.multiplier_permeability", abs_min = 0.1, abs_max = 10.0)
 
 prm = opt_problem.parameters
 
 prm_truth = deepcopy(opt_problem.parameters)
 prm_truth[:parameters][:multiplier_pore_volume] .= 4.3
+prm_truth[:parameters][:multiplier_permeability] .= 0.3
 
 case_truth = opt_problem.setup_function(prm_truth)
 result_truth = simulate_reservoir(case_truth)
