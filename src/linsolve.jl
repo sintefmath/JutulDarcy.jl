@@ -15,8 +15,8 @@ Set up iterative linear solver for a reservoir model from [`setup_reservoir_mode
 - `solver=:bicgstab`: the symbol of a Krylov.jl solver (typically :gmres or :bicgstab)
 - `max_coarse`: max size of coarse level if using AMG
 - `amg_type`: pressure AMG variant. The KernelAbstractions backend defaults
-  to `:hmis` and also supports `:ruge_stuben`, `:aggregation`, and experimental
-  `:pmis`. For device setup and full rebuilds of the pressure hierarchy, use
+  to experimental `:pmis` and also supports `:hmis`, `:ruge_stuben`, and
+  `:aggregation`. For device setup and full rebuilds of the pressure hierarchy, use
   `amg_type=:pmis, amg_arg=(reuse=:memory, coarse_solver=:spai0)`.
   CPU uses `:hypre` by default and the legacy CUDA
   backend uses `:amgx`. An initialized Jutul preconditioner can also be passed.
@@ -25,9 +25,9 @@ Set up iterative linear solver for a reservoir model from [`setup_reservoir_mode
   backend-portable smoothers.
 - `amg_arg`, `smoother_arg`, `cpr_arg`: keyword arguments forwarded to the
   pressure AMG, full-system smoother, and CPR constructors, respectively.
-  KA pressure AMG defaults to Gauss-Seidel on CPU with one default-pool
-  thread, and SPAI0 otherwise. PMIS always uses SPAI0.
-  `amg_arg.smoother_type` overrides the default for other methods.
+  PMIS requires a SPAI0 pressure smoother. Other KA pressure AMG methods
+  default to Gauss-Seidel on CPU with one default-pool thread and SPAI0
+  otherwise. `amg_arg.smoother_type` overrides those defaults.
 - `cpr_type=nothing`: type of CPR (`:true_impes`, `:quasi_impes` or `nothing` for automatic)
 - `partial_update=true`: perform partial update of CPR preconditioner outside of AMG update (see above)
 - `rtol=1e-3`: relative tolerance for the linear solver
@@ -193,7 +193,12 @@ function select_reservoir_linear_solver(model, precond = :cpr;
             )
             amg_arg = merge(ka_amg_defaults, (; pairs(amg_arg)...))
         end
-        p_solve = reservoir_system_amg(amg_type; backend = backend, array_type = array_type,amg_arg...)
+        p_solve = reservoir_system_amg(amg_type; backend = backend, array_type = array_type, amg_arg...)
+        if p_solve isa Jutul.AMGPreconditioner &&
+                p_solve.options.coarsening isa Jutul.KAPreconditioners.PMIS &&
+                !(p_solve.options.smoother isa Jutul.KAPreconditioners.SPAI0)
+            throw(ArgumentError("PMIS requires a SPAI0 pressure smoother"))
+        end
         prec = CPRPreconditioner(
             p_solve, smoother;
             strategy = cpr_type,
