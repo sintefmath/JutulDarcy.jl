@@ -33,6 +33,7 @@ end
 
 @testitem "KernelAbstractions single model" tags = [:ci_backends, :backends, :kernel_abstractions, :gpu, :flow] begin
     include("kernel_abstractions.jl")
+    include("well_presolve_ka.jl")
 end
 
 @testitem "CPRW BHP controls" tags = [:ci_solvers, :solvers, :cpr, :wells] begin
@@ -199,6 +200,7 @@ end
 
 @testitem "HistoryMatching" tags = [:ci_core, :history_matching, :optimization] begin
     include("historymatch.jl")
+    include("historymatch_least_squares.jl")
 end
 
 @testitem "DFM" tags = [:ci_fractures, :fractures, :dfm, :discretization, :adjoint] begin

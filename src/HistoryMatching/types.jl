@@ -160,6 +160,49 @@ end
 
 Jutul.objective_depends_on_parameters(::SumHistoryMatchObjective) = false
 
+"""
+    LocalLeastSquaresHistoryMatchObjective(match::HistoryMatch)
+
+Local history-match objective returning a vector of signed, unsquared misfits,
+one entry per requested well/quantity. Each local contribution is
+`dt * sqrt(total_scale/total_time) * weight * scale * (sim - obs)`, with
+`total_time = sum(match.case.dt)` and production rates expressed as positive
+production. Jutul sums these contributions over timesteps before the
+least-squares optimizer squares their norm.
+
+For quadratic matching, GN and the scalar objective have the same weighting and
+units, and agree when each weighted misfit is constant over time. GN penalizes
+the squared time-average signed misfit; the scalar objective penalizes the
+time-average squared misfit. Errors of opposite sign can cancel across time.
+Signed misfits avoid adding absolute-value kinks and flat regions to the GN
+residual function. Splitting a timestep with an unchanged misfit does not change
+either value.
+
+Entries are ordered by well type (injectors, then producers) and quantity;
+within a quantity they follow match insertion order. Empty and single-match
+objectives also return vectors. The `exponent` setting is ignored for this
+objective. Use it with Levenberg-Marquardt or another least-squares optimizer.
+
+Use `history_match_objective(case, observations; least_squares = true)` to set up
+this objective. Periods and cumulative quantities require a global objective.
+"""
+struct LocalLeastSquaresHistoryMatchObjective <: Jutul.AbstractSumObjective
+    match::HistoryMatch
+    evaluation_count
+end
+
+function LocalLeastSquaresHistoryMatchObjective(hm::HistoryMatch)
+    ismissing(hm.periods) || error("LocalLeastSquaresHistoryMatchObjective does not support periods.")
+    return LocalLeastSquaresHistoryMatchObjective(hm, Ref(0))
+end
+
+function Base.show(io::IO, obj::LocalLeastSquaresHistoryMatchObjective)
+    println(io, "LocalLeastSquaresHistoryMatchObjective")
+    Base.show(io, obj.match)
+end
+
+Jutul.objective_depends_on_parameters(::LocalLeastSquaresHistoryMatchObjective) = false
+
 function Base.show(io::IO, hm::HistoryMatch)
     tstr = Jutul.get_tstr(sum(hm.case.dt))
     print(io, "HistoryMatch objective covering case with $tstr total simulation time\n")
@@ -195,5 +238,5 @@ function Base.show(io::IO, hm::HistoryMatch)
 end
 
 
-const HistoryMatchObjective = Union{GlobalHistoryMatchObjective, SumHistoryMatchObjective}
+const HistoryMatchObjective = Union{GlobalHistoryMatchObjective, SumHistoryMatchObjective, LocalLeastSquaresHistoryMatchObjective}
 

@@ -417,11 +417,14 @@ reservoir and that facility.
 - `upwind=nothing`: Type of upwinding to use. Can be `:spu` or `nothing` for
   standard upwinding or `:weno` for a second-order weighted essentially
   non-oscillatory scheme.
-- `extra_outputs=Symbol[]`: Extra output variables for reservoir model. Defaults
-  to "typical" values seen in reservoir simulation. Valid values: Vector of
-  symbols to be output, `true` for all variables and `false` for the minimal set
-  required to restart simulations (typically only the primary variables and mass
-  of each component)
+- `extra_outputs`: Extra output variables for the reservoir model. The default
+  includes phase mass fractions, black-oil ratios, saturations, and flash
+  results where those variables are defined. These are either kept in memory, or
+  written to disk. Options:
+    - Pass a vector of variable names as `Symbols`: `[:Saturations, :Rs]`
+    - `true` for all variables known to the model (may be a lot of variables!)
+    - `false` for the minimum outputs that define the mode l(typically only
+      primary variables).
 - `diffusion=true`: Enable molecular diffusion when coefficients are present in
   the reservoir domain. Set to `false` to omit diffusion from the model.
 
@@ -441,7 +444,7 @@ impact simulation speed.
   libraries.
 - `context=DefaultContext()`: Context used for entire model. Not recommended to
   set up manually, use `backend` instead.
-- `secondary_scheme=:flat`: CPU secondary-variable scheduling. Use `:flat` for
+- `secondary_scheme=:fused`: CPU secondary-variable scheduling. Use `:flat` for
   contiguous worker batches, `:fused` for cache-sized tiles of dependent variables,
   or `:strided` for interleaved worker batches. Explicit `context` and
   `reservoir_context` settings take precedence.
@@ -513,7 +516,7 @@ low values can lead to slow convergence.
 function setup_reservoir_model(reservoir::DataDomain, system::JutulSystem;
         wells = [],
         tracers = [],
-        secondary_scheme = :flat,
+        secondary_scheme = :fused,
         context = DefaultContext(secondary_scheme = secondary_scheme),
         reservoir_context = nothing,
         general_ad = false,
@@ -521,7 +524,7 @@ function setup_reservoir_model(reservoir::DataDomain, system::JutulSystem;
         thermal = false,
         energy_formulation = :thermal,
         diffusion::Bool = true,
-        extra_outputs = [:LiquidMassFractions, :VaporMassFractions, :Rs, :Rv, :Saturations],
+        extra_outputs = [:LiquidMassFractions, :VaporMassFractions, :Rs, :Rv, :Saturations, :FlashResults],
         split_wells = false,
         assemble_wells_together = true,
         extra_out = false,
@@ -539,7 +542,7 @@ function setup_reservoir_model(reservoir::DataDomain, system::JutulSystem;
         T_min = minimum_value(Temperature()),
         fast_flash = false,
         can_shut_wells = true,
-        flash_reuse_guess = fast_flash,
+        flash_reuse_guess = true,
         flash_stability_bypass = fast_flash,
         warm_ssi = DEFAULT_FLASH_WARM_SSI,
         warm_newton = DEFAULT_FLASH_WARM_NEWTON,
@@ -1287,7 +1290,7 @@ values for pressure models.
   conservation laws without face-variable fluxes instead of storing cell
   half-face AD flux values on the backend. This typically gives some speedup on
   CPU, and substantial speedup on GPU.
-- `ka_workgroupsize=256`: Workgroup size used for KA execution. This controls the
+- `ka_workgroupsize=nothing`: Workgroup size used for KA execution. This controls the
   number of threads per workgroup on the selected backend.
 - `single_precision_linear_solver = false`: Use single precision for the linear
   solver if set to `true`, otherwise use the explicit options passed in
@@ -1379,7 +1382,7 @@ function setup_reservoir_simulator(case::JutulCase;
         parray_arg = Dict{Symbol, Any}(),
         nldd_arg = Dict{Symbol, Any}(),
         group_execution = missing,
-        ka_workgroupsize = 256,
+        ka_workgroupsize = nothing,
         wells_on_device::Bool = false,
         mixed_cross_terms_on_host::Bool = wells_on_device,
         float_type = Float64,
@@ -1752,11 +1755,19 @@ function simulate_reservoir(case::JutulCase;
         states = Vector{Jutul.JUTUL_OUTPUT_TYPE}(),
         reports = [],
         validate = true,
+        wells_on_device::Bool = false,
+        merge_wells::Bool = wells_on_device,
         kwarg...
     )
+    if merge_wells
+        case = merge_similar_wells(case)
+    end
     (; model, forces, dt) = case
     if ismissing(simulator)
-        sim, config_new = setup_reservoir_simulator(case; kwarg...)
+        sim, config_new = setup_reservoir_simulator(case;
+            wells_on_device = wells_on_device,
+            kwarg...
+        )
         if ismissing(config)
             config = config_new
         end

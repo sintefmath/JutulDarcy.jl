@@ -249,6 +249,11 @@ end
         end
 
         @testset "2ph CPR variants on POCL" begin
+            incompatible_setup = ka_setup(KernelAbstractions.CPU();
+                linear_solver_arg = (amg_arg = (smoother_type = :ilu0,),))
+            @test_throws ArgumentError("PMIS requires a SPAI0 pressure smoother") setup_reservoir_simulator(
+                egg_case; incompatible_setup...)
+
             # Keep the smoother/coarsening comparison independent of the
             # Krylov method comparison above.
             variants = (
@@ -277,7 +282,9 @@ end
                     setup = ka_setup(KernelAbstractions.CPU();
                         linear_solver = :gmres,
                         linear_solver_arg = (
-                            amg_arg = (smoother_type = smoother,),))
+                            amg_type = :hmis,
+                            amg_arg = (smoother_type = smoother,),
+                        ))
                     test_egg_first_step(setup)
                 end
             end
