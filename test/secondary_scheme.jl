@@ -8,8 +8,8 @@ using Jutul, JutulDarcy, Test
     for backend in (:csr, :csc), block_backend in (false, true)
         @testset "$backend, block_backend=$block_backend" begin
             model = setup_reservoir_model(domain, system; wells, backend, block_backend)
-            @test secondary_scheme(model) == :flat
-            @test all(m -> secondary_scheme(m) == :flat, values(model.models))
+            @test secondary_scheme(model) == :fused
+            @test all(m -> secondary_scheme(m) == :fused, values(model.models))
             for scheme in (:flat, :fused, :strided)
                 model = setup_reservoir_model(domain, system;
                     wells, backend, block_backend, secondary_scheme = scheme,
