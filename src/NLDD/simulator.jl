@@ -399,14 +399,16 @@ end
 function for_each_subdomain_do(f, n, use_threads, thread_type, early_stop::Bool)
     if use_threads
         if thread_type == :batch
-            @batch for i = 1:n
-                ok_i = f(i)
-                if early_stop && !ok_i
-                    break
+            Jutul.batch_ranges(n) do lo, hi
+                for i in lo:hi
+                    ok_i = f(i)
+                    if early_stop && !ok_i
+                        break
+                    end
                 end
             end
         elseif thread_type == :default
-            disable_polyester_threads() do
+            Jutul.with_serial_batches() do
                 Threads.@threads for i = 1:n
                     ok_i = f(i)
                     if early_stop && !ok_i
@@ -415,7 +417,7 @@ function for_each_subdomain_do(f, n, use_threads, thread_type, early_stop::Bool)
                 end
             end
         else
-            disable_polyester_threads() do
+            Jutul.with_serial_batches() do
                 if thread_type == :fair
                     worksteal_par!(f, n, Threads.FairSchedule())
                 else
