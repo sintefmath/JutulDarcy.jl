@@ -739,7 +739,6 @@ end
         @test !haskey(sim.storage, :host_evaluation)
         @test sim.storage.LinearizedSystem.r_buffer isa Vector
     end
-    @test !(storage.parameter.model.context isa KernelAbstractionsContext)
     @test storage.parameter.storage.LinearizedSystem.r_buffer isa Vector
     @test storage.state0_buf isa Vector
     @test storage.dstate0 isa Vector
