@@ -198,6 +198,7 @@ end
 
 @testitem "HistoryMatching" tags = [:ci_core, :history_matching, :optimization] begin
     include("historymatch.jl")
+    include("historymatch_least_squares.jl")
 end
 
 @testitem "DFM" tags = [:ci_fractures, :fractures, :dfm, :discretization, :adjoint] begin

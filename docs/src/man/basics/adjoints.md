@@ -41,6 +41,7 @@ series). This amounts to first setting up an observation that computes (typicall
 
 ```@docs
 JutulDarcy.HistoryMatching.history_match_objective
+JutulDarcy.HistoryMatching.LocalLeastSquaresHistoryMatchObjective
 JutulDarcy.HistoryMatching.match_well!
 JutulDarcy.HistoryMatching.match_injectors!
 JutulDarcy.HistoryMatching.match_producers!
