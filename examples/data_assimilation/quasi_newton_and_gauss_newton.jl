@@ -53,7 +53,7 @@ scatter!(ax, opt_problem_qn.history.objectives, label = "Quasi-Newton")
 scatter!(ax, opt_problem_gn.history.objectives, label = "Gauss-Newton")
 axislegend()
 fig
-##
+# ## Show the multipliers for the different models
 using Statistics
 prm = Dict(
     "Gauss-Newton" => prm_gn,
