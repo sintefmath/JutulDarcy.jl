@@ -10,7 +10,7 @@ to the parser can be sent as a `setup_arg` `NamedTuple`.
 """
 function simulate_data_file(data; setup_arg = missing, mode = :default, kwarg...)
     if ismissing(setup_arg)
-        setup_arg = (split_wells = mode != :default, )
+        setup_arg = (split_wells = mode == :mpi, )
     end
     case = setup_case_from_data_file(data; setup_arg...)
     result = simulate_reservoir(case; mode = mode, kwarg...)
