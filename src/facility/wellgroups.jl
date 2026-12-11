@@ -291,7 +291,7 @@ function setup_forces(model::SimulationModel{D}; control = nothing, limits = not
                 for l in [:rate, :orat, :wrat, :grat, :lrat, :resv]
                     if haskey(limits[w], l)
                         val = limits[w][l]
-                        if sign(val) != sgn
+                        if sign(val) != sgn && sign(val) != zero(val)
                             @warn "Well '$w' has $(l) limit with wrong sign ($(val)) for its control type ($(typeof(c)))."
                         end
                     end
