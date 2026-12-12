@@ -22,14 +22,54 @@ Compute the component mass fluxes for a given face in a black oil model.
     rhoS = reference_densities(sys)
     # Get the potentials since the flux is more complicated for miscible phases
     potential_differences = darcy_permeability_potential_differences(face, state, model, flux_type, kgrad, upw)
+    q = two_point_component_mass_fluxes!(q, state, state, model, upw, potential_differences)
 
-    b_mob = state.SurfaceVolumeMobilities
+    rhoLS = rhoS[l]
+    rhoVS = rhoS[v]
+    Dl = phase_diffusivities(state, LiquidPhase())
+    Dv = phase_diffusivities(state, VaporPhase())
+    S = state.Saturations
+    density = state.PhaseMassDensities
+    if has_disgas(sys) && !isnothing(Dl)
+        cell, = Jutul.cell_pair(kgrad)
+        masses = state.ComponentMolarMasses
+        qo_diffusive_l, qo_diffusive_v = blackoil_diffusion(state.Rs, S, density,
+            rhoLS, rhoVS, masses[l, cell], masses[v, cell], face, Dl, l, (l, v), kgrad)
+        q = setindex(q, q[l] + qo_diffusive_l, l)
+        q = setindex(q, q[v] + qo_diffusive_v, v)
+    end
+    if has_vapoil(sys) && !isnothing(Dv)
+        cell, = Jutul.cell_pair(kgrad)
+        masses = state.ComponentMolarMasses
+        qg_diffusive_v, qg_diffusive_l = blackoil_diffusion(state.Rv, S, density,
+            rhoVS, rhoLS, masses[v, cell], masses[l, cell], face, Dv, v, (v, l), kgrad)
+        q = setindex(q, q[l] + qg_diffusive_l, l)
+        q = setindex(q, q[v] + qg_diffusive_v, v)
+    end
+    return q
+end
+
+"""
+    two_point_component_mass_fluxes!(q, state_l, state_r, model::StandardBlackOilModel, upw, potential_differences)
+
+Advective component mass fluxes for a black oil model over a connection between
+cell `upw.left` of `state_l` and cell `upw.right` of `state_r`. Diffusion is not
+included.
+"""
+@inline function two_point_component_mass_fluxes!(q, state_l, state_r, model::StandardBlackOilModel, upw, potential_differences)
+    sys = model.system
+    ix = phase_indices(sys)
+    (; l, v) = ix
+    rhoS = reference_densities(sys)
+
+    b_mob_l = state_l.SurfaceVolumeMobilities
+    b_mob_r = state_r.SurfaceVolumeMobilities
     # Water component is the aqueous phase only
     if has_other_phase(sys)
         a = ix.a
         ∇ψ_a = potential_differences[a]
         rhoAS = rhoS[a]
-        λb_a = phase_upwind(upw, b_mob, a, ∇ψ_a)
+        λb_a = phase_upwind(upw, b_mob_l, b_mob_r, a, ∇ψ_a)
         q_a = rhoAS*λb_a*∇ψ_a
         q = setindex(q, q_a, a)
     end
@@ -38,14 +78,13 @@ Compute the component mass fluxes for a given face in a black oil model.
     rhoVS = rhoS[v]
     # Oil mobility
     ∇ψ_l = potential_differences[l]
-    λb_l = phase_upwind(upw, b_mob, l, ∇ψ_l)
+    λb_l = phase_upwind(upw, b_mob_l, b_mob_r, l, ∇ψ_l)
     # Gas mobility
     ∇ψ_v = potential_differences[v]
-    λb_v = phase_upwind(upw, b_mob, v, ∇ψ_v)
+    λb_v = phase_upwind(upw, b_mob_l, b_mob_r, v, ∇ψ_v)
     if has_vapoil(sys)
         # Rv (vaporized oil) upwinded by vapor potential
-        Rv = state.Rv
-        rv = upwind(upw, Rv, ∇ψ_v)
+        rv = two_point_cell_upwind(upw, state_l.Rv, state_r.Rv, ∇ψ_v)
         # Final flux = oil phase flux + oil-in-gas flux
         q_l = rhoLS*(λb_l*∇ψ_l + rv*λb_v*∇ψ_v)
     else
@@ -54,33 +93,11 @@ Compute the component mass fluxes for a given face in a black oil model.
 
     if has_disgas(sys)
         # Rs (solute gas) upwinded by liquid potential
-        Rs = state.Rs
-        rs = upwind(upw, Rs, ∇ψ_l)
+        rs = two_point_cell_upwind(upw, state_l.Rs, state_r.Rs, ∇ψ_l)
         # Final flux = gas phase flux + gas-in-oil flux
         q_v = rhoVS*(λb_v*∇ψ_v + rs*λb_l*∇ψ_l)
     else
         q_v = rhoVS*λb_v*∇ψ_v
-    end
-
-    Dl = phase_diffusivities(state, LiquidPhase())
-    Dv = phase_diffusivities(state, VaporPhase())
-    S = state.Saturations
-    density = state.PhaseMassDensities
-    if has_disgas(sys) && !isnothing(Dl)
-        cell, = Jutul.cell_pair(kgrad)
-        masses = state.ComponentMolarMasses
-        qo_diffusive_l, qo_diffusive_v = blackoil_diffusion(Rs, S, density,
-            rhoLS, rhoVS, masses[l, cell], masses[v, cell], face, Dl, l, (l, v), kgrad)
-        q_l += qo_diffusive_l
-        q_v += qo_diffusive_v
-    end
-    if has_vapoil(sys) && !isnothing(Dv)
-        cell, = Jutul.cell_pair(kgrad)
-        masses = state.ComponentMolarMasses
-        qg_diffusive_v, qg_diffusive_l = blackoil_diffusion(Rv, S, density,
-            rhoVS, rhoLS, masses[v, cell], masses[l, cell], face, Dv, v, (v, l), kgrad)
-        q_l += qg_diffusive_l
-        q_v += qg_diffusive_v
     end
     q = setindex(q, q_l, l)
     q = setindex(q, q_v, v)

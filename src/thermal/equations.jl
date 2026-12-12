@@ -27,8 +27,12 @@ function energy_flux(face, state, model, grad, upw, flux_type, eq::ConservationL
 end
 
 function energy_flux(face, state, model, grad, upw, flux_type, eq::ConservationLaw{:TotalEnergy})
-    q = thermal_heat_flux(face, state, model, grad, upw, flux_type)
-    return q + potential_energy_flux(face, state, model, grad, upw, flux_type)
+    # Phase mass fluxes are shared by the thermal and potential energy parts
+    mass_fluxes = darcy_phase_mass_fluxes(face, state, model, flux_type, grad, upw)
+    λ_f = state.FluidThermalConductivities
+    λ_fluid(α) = @inbounds λ_f[α, face]
+    λ_rock = state.RockThermalConductivities[face]
+    return two_point_energy_flux(state, state, model, grad, upw, mass_fluxes, λ_rock, λ_fluid, eq)
 end
 
 """
@@ -39,11 +43,23 @@ over phases of the phase mass flux times the upwinded potential energy per unit
 mass (see [`UnitPotentialEnergy`](@ref)).
 """
 function potential_energy_flux(face, state, model, grad, upw, flux_type)
-    Φ = state.UnitPotentialEnergy
     mass_fluxes = darcy_phase_mass_fluxes(face, state, model, flux_type, grad, upw)
+    return two_point_potential_energy_flux(state, state, upw, mass_fluxes)
+end
+
+"""
+    two_point_potential_energy_flux(state_l, state_r, upw, mass_fluxes)
+
+Advective flux of gravitational potential energy over a connection between cell
+`upw.left` of `state_l` and cell `upw.right` of `state_r`, for the given phase
+mass fluxes.
+"""
+@inline function two_point_potential_energy_flux(state_l, state_r, upw, mass_fluxes)
+    Φ_l = state_l.UnitPotentialEnergy
+    Φ_r = state_r.UnitPotentialEnergy
     q = zero(eltype(mass_fluxes))
     for F_α in mass_fluxes
-        q += F_α*upwind(upw, Φ, F_α)
+        q += F_α*two_point_cell_upwind(upw, Φ_l, Φ_r, F_α)
     end
     return q
 end
@@ -65,27 +81,60 @@ Calculate the thermal heat flux for a given face in a thermal model.
 - The calculated thermal heat flux for the given face.
 """
 function thermal_heat_flux(face, state, model, grad, upw, flux_type)
-    T = state.Temperature
-    H_f = state.FluidEnthalpy
-    λ_r = state.RockThermalConductivities
+    mass_fluxes = darcy_phase_mass_fluxes(face, state, model, flux_type, grad, upw)
     λ_f = state.FluidThermalConductivities
-    S = state.Saturations
+    λ_fluid(α) = @inbounds λ_f[α, face]
+    λ_rock = state.RockThermalConductivities[face]
+    return two_point_thermal_heat_flux(state, state, model, grad, upw, mass_fluxes, λ_rock, λ_fluid)
+end
+
+"""
+    two_point_thermal_heat_flux(state_l, state_r, model, grad, upw, mass_fluxes, λ_rock, λ_fluid)
+
+Thermal heat flux (convection and conduction) over a connection between cell
+`upw.left` of `state_l` and cell `upw.right` of `state_r`, for the given phase
+mass fluxes. The conductivity is `λ_rock` plus the saturation-weighted fluid
+conductivities `λ_fluid(α)` of each phase `α`. Pass `λ_fluid = nothing` to use
+`λ_rock` as the total conductivity.
+"""
+@inline function two_point_thermal_heat_flux(state_l, state_r, model, grad, upw, mass_fluxes, λ_rock, λ_fluid)
+    H_l = state_l.FluidEnthalpy
+    H_r = state_r.FluidEnthalpy
     nph = number_of_phases(model.system)
 
     convective_flux = 0.0
-    mass_fluxes = darcy_phase_mass_fluxes(face, state, model, flux_type, grad, upw)
     for α in 1:nph
         F_α = mass_fluxes[α]
-        H_face_α = phase_upwind(upw, H_f, α, F_α)
+        H_face_α = phase_upwind(upw, H_l, H_r, α, F_α)
         convective_flux += H_face_α*F_α
     end
 
-    λ_total = λ_r[face]
-    for α in 1:nph
-        λ_total += λ_f[α, face]*phase_face_average(S, grad, α)
+    λ_total = λ_rock
+    if !isnothing(λ_fluid)
+        S_l = state_l.Saturations
+        S_r = state_r.Saturations
+        for α in 1:nph
+            λ_total += λ_fluid(α)*two_point_phase_face_average(S_l, S_r, grad, α)
+        end
     end
-    conductive_flux = -λ_total*gradient(T, grad)
+    conductive_flux = -λ_total*two_point_gradient(state_l.Temperature, state_r.Temperature, grad)
     return conductive_flux + convective_flux
+end
+
+"""
+    two_point_energy_flux(state_l, state_r, model, grad, upw, mass_fluxes, λ_rock, λ_fluid, eq)
+
+Energy flux over a connection between cell `upw.left` of `state_l` and cell
+`upw.right` of `state_r`, see [`two_point_thermal_heat_flux`](@ref). For the
+total energy formulation the potential energy flux is included.
+"""
+@inline function two_point_energy_flux(state_l, state_r, model, grad, upw, mass_fluxes, λ_rock, λ_fluid, eq::ConservationLaw{:TotalThermalEnergy})
+    return two_point_thermal_heat_flux(state_l, state_r, model, grad, upw, mass_fluxes, λ_rock, λ_fluid)
+end
+
+@inline function two_point_energy_flux(state_l, state_r, model, grad, upw, mass_fluxes, λ_rock, λ_fluid, eq::ConservationLaw{:TotalEnergy})
+    q = two_point_thermal_heat_flux(state_l, state_r, model, grad, upw, mass_fluxes, λ_rock, λ_fluid)
+    return q + two_point_potential_energy_flux(state_l, state_r, upw, mass_fluxes)
 end
 
 

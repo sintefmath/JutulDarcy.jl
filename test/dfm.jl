@@ -1,4 +1,5 @@
 using Jutul, JutulDarcy, Test, LinearAlgebra
+using MultiComponentFlash
 import Jutul.CutCellMeshes: PlaneCut, cut_mesh
 
 Darcy = si_unit(:darcy)
@@ -177,18 +178,56 @@ function setup_fractured_cube_test(;
 
     ## ── Fluid model & cases ─────────────────────────────────────────
     thermal = false
+    secondary = NamedTuple()
+    bhp = 10.0bar
     if fluid_model == :two_phase
         rho = (800.0kg / meter^3, 1000.0kg / meter^3)
         system = ImmiscibleSystem((AqueousPhase(), LiquidPhase());
             reference_densities = rho)
         init = Dict(:Pressure => 50bar, :Saturations => [0.0, 1.0])
         mix = [1.0, 0.0]
+        rho_inj = rho[1]
     elseif fluid_model == :geothermal
         rho = (1000.0kg / meter^3,)
         system = :geothermal
         init = Dict(:Pressure => 50bar, :Temperature => temperature)
         mix = [1.0]
+        rho_inj = rho[1]
         thermal = true
+    elseif fluid_model == :blackoil
+        # Gas injection into undersaturated oil with SPE1 PVT, producing
+        # below the bubble point so that gas also comes out of solution
+        pvt = JutulDarcy.blackoil_bench_pvt(:spe1)
+        rho = Tuple(pvt[:rhoS])
+        rs_max = JutulDarcy.saturated_table(pvt[:pvt][2].tab[1])
+        system = StandardBlackOilSystem(rs_max = rs_max,
+            phases = (AqueousPhase(), LiquidPhase(), VaporPhase()),
+            reference_densities = rho)
+        secondary = (
+            ShrinkageFactors = JutulDarcy.DeckShrinkageFactors(pvt[:pvt]),
+            PhaseViscosities = JutulDarcy.DeckPhaseViscosities(pvt[:pvt]),
+            PhaseMassDensities = JutulDarcy.DeckPhaseMassDensities(pvt[:pvt]),
+        )
+        p0 = 150bar
+        sw0 = 0.1
+        bo = BlackOilX(system, p0; sw = sw0, sg = 0.0, rs = 0.8*rs_max(p0))
+        init = Dict(:Pressure => p0, :ImmiscibleSaturation => sw0,
+            :BlackOilUnknown => bo)
+        mix = [0.0, 0.0, 1.0]
+        rho_inj = rho[3]
+        bhp = 100.0bar
+    elseif fluid_model == :compositional
+        # CO2 injection into a two-phase hydrocarbon mixture
+        co2 = MolecularProperty(0.0440, 7.38e6, 304.1, 9.412e-5, 0.224)
+        c1 = MolecularProperty(0.0160, 4.60e6, 190.6, 9.863e-5, 0.011)
+        c10 = MolecularProperty(0.1420, 2.10e6, 617.7, 6.098e-4, 0.488)
+        mixture = MultiComponentMixture([co2, c1, c10], names = ["CO2", "C1", "C10"])
+        eos = GenericCubicEOS(mixture, PengRobinson())
+        system = MultiPhaseCompositionalSystemLV(eos, (LiquidPhase(), VaporPhase()))
+        init = Dict(:Pressure => 100bar, :OverallMoleFractions => [0.05, 0.45, 0.50])
+        mix = [1.0, 0.0, 0.0]
+        rho_inj = 1.8kg / meter^3
+        bhp = 80.0bar
     end
 
     function make_case(matrix, wells, fractures, pv)
@@ -200,14 +239,21 @@ function setup_fractured_cube_test(;
                 matrix, fractures, system;
                 wells = wells, thermal = thermal)
         end
+        if !isempty(secondary)
+            for (k, submodel) in pairs(model.models)
+                if JutulDarcy.model_or_domain_is_well(submodel) || k == :Reservoir || k == :Fractures
+                    set_secondary_variables!(submodel; secondary...)
+                end
+            end
+        end
         dt = fill(total_time / nstep, nstep)
         rate = pv_frac * pv / sum(dt)
-        inj_kwargs = Dict{Symbol, Any}(:density => rho[1])
+        inj_kwargs = Dict{Symbol, Any}(:density => rho_inj)
         if thermal
             inj_kwargs[:temperature] = injection_temperature
         end
         ctrl_inj = InjectorControl(TotalRateTarget(rate), mix; inj_kwargs...)
-        ctrl_prod = ProducerControl(BottomHolePressureTarget(10.0bar))
+        ctrl_prod = ProducerControl(BottomHolePressureTarget(bhp))
         control = Dict(:Injector => ctrl_inj, :Producer => ctrl_prod)
         forces = setup_reservoir_forces(model; control = control)
         state0 = setup_reservoir_state(model; init...)
@@ -248,6 +294,24 @@ function reconstruct_full_state(state_m, state_f, state_fd, ld2fd_m, ld2fd_f)
     end
     return full
 end
+
+## ── Helper: simulate FD and DFM cases and map the final DFM state to FD ──
+function simulate_fd_and_dfm(setup, sim_args)
+    res_fd  = simulate_reservoir(setup.case_fd;  sim_args...)
+    res_dfm = simulate_reservoir(setup.case_dfm; sim_args...)
+    ld2fd_m, ld2fd_f = map_dfm_to_fd(setup.fd_domain, setup.dfm_domain, setup.dfm_fractures)
+    states_fd  = map(s -> s[:Reservoir], res_fd.result.states)
+    states_dfm = map(s -> s[:Reservoir], res_dfm.result.states)
+    states_frac = map(s -> s[:Fractures], res_dfm.result.states)
+    n = min(length(states_fd), length(states_dfm))
+    state_fd = states_fd[n]
+    state_dfm = reconstruct_full_state(states_dfm[n], states_frac[n], state_fd, ld2fd_m, ld2fd_f)
+    return (state_fd = state_fd, state_dfm = state_dfm, state_frac = states_frac[n],
+        nstep_fd = length(states_fd), nstep_dfm = length(states_dfm))
+end
+
+rms_difference(a, b) = sqrt(sum((a .- b) .^ 2) / length(a))
+relative_rms_difference(a, b) = sqrt(sum(((a .- b) ./ a) .^ 2) / length(a))
 
 ## ═══════════════════════════════════════════════════════════════════════
 @testset "DFM" begin
@@ -647,6 +711,72 @@ end
         @test rms_p < 1e-3
     end
 
+    @testset "black-oil simulation runs" begin
+        # Gas injection with dissolved gas: three phases with phase changes in
+        # both the matrix and the fractures
+        setup = setup_fractured_cube_test(fluid_model = :blackoil, pv_frac = 20.0)
+        sim_args = (info_level = -1, max_nonlinear_iterations = 15, max_timestep_cuts = 25, linear_solver = :bicgstab)
+        r = simulate_fd_and_dfm(setup, sim_args)
+        @test r.nstep_fd == r.nstep_dfm == 20
+        # Gas reaches the fractures
+        @test maximum(r.state_frac[:Saturations][3, :]) > 0.5
+        @test rms_difference(r.state_fd[:Saturations], r.state_dfm[:Saturations]) < 5e-3
+        @test relative_rms_difference(r.state_fd[:Rs], r.state_dfm[:Rs]) < 1e-4
+        @test relative_rms_difference(r.state_fd[:Pressure], r.state_dfm[:Pressure]) < 1e-3
+    end
+
+    @testset "compositional simulation runs" begin
+        # CO2 injection into a two-phase hydrocarbon mixture
+        setup = setup_fractured_cube_test(fluid_model = :compositional, pv_frac = 20.0)
+        sim_args = (info_level = -1, max_nonlinear_iterations = 15, max_timestep_cuts = 25, linear_solver = :bicgstab)
+        r = simulate_fd_and_dfm(setup, sim_args)
+        @test r.nstep_fd == r.nstep_dfm == 20
+        # Both phases are present in the fractures
+        sv = r.state_frac[:Saturations][2, :]
+        @test any(s -> 0.0 < s < 1.0, sv)
+        @test rms_difference(r.state_fd[:OverallMoleFractions], r.state_dfm[:OverallMoleFractions]) < 2e-3
+        @test rms_difference(r.state_fd[:Saturations], r.state_dfm[:Saturations]) < 2e-3
+        @test relative_rms_difference(r.state_fd[:Pressure], r.state_dfm[:Pressure]) < 1e-3
+    end
+
+    @testset "fracture-matrix two-point connection" begin
+        # Matrix cell 2 (left, matrix state) connected to fracture cell 3
+        # (right, fracture state)
+        mc, fc = [2], [3]
+        state_m = (Pressure = [1.0, 2.0], Saturations = [0.1 0.2; 0.9 0.8],
+            PhaseMassDensities = [1000.0 1010.0; 700.0 710.0],
+            PhaseMobilities = [1.0 2.0; 3.0 4.0],
+            PermeabilityMultiplier = [1.0, 0.5])
+        state_f = (Pressure = [3.0, 4.0, 5.0], Saturations = [0.3 0.4 0.5; 0.7 0.6 0.5],
+            PhaseMassDensities = [1001.0 1002.0 1020.0; 701.0 702.0 720.0],
+            PhaseMobilities = [5.0 6.0 7.0; 8.0 9.0 10.0],
+            FractureMatrixTransmissibility = [2.0], FractureMatrixGravityDifference = [-0.001])
+        ct = JutulDarcy.MatrixFromFractureFlowCT(mc, fc)
+        tpfa, upw, T, gΔz = JutulDarcy.fracture_matrix_connection(ct, 1, state_m, state_f)
+        @test Jutul.cell_pair(tpfa) == (2, 3)
+        @test Jutul.cell_pair(upw) == (2, 3)
+        # Only the matrix permeability multiplier applies
+        @test T == 1.0
+        @test gΔz == -0.001
+        @test JutulDarcy.two_point_gradient(state_m.Pressure, state_f.Pressure, tpfa) == 3.0
+
+        model = (system = ImmiscibleSystem((AqueousPhase(), LiquidPhase())),)
+        dpot = JutulDarcy.two_point_potential_differences(state_m, state_f, model, tpfa, T, gΔz)
+        ρ_avg = (0.5*(1020.0 + 1010.0), 0.5*(720.0 + 710.0))
+        @test dpot[1] ≈ -T*(3.0 + gΔz*ρ_avg[1])
+        @test dpot[2] ≈ -T*(3.0 + gΔz*ρ_avg[2])
+        q = JutulDarcy.two_point_component_mass_fluxes!(zero(Jutul.StaticArrays.SVector{2, Float64}),
+            state_m, state_f, model, upw, dpot)
+        # Flow from the fracture into the matrix: fracture values are upwind
+        @test all(dpot .< 0)
+        @test q[1] ≈ 1020.0*7.0*dpot[1]
+        @test q[2] ≈ 720.0*10.0*dpot[2]
+        # The same state on both sides gives the internal face flux
+        q_m = JutulDarcy.two_point_component_mass_fluxes!(zero(Jutul.StaticArrays.SVector{2, Float64}),
+            state_m, state_m, model, Jutul.SPU(1, 2), dpot)
+        @test q_m[1] ≈ 1010.0*2.0*dpot[1]
+    end
+
     @testset "cross-shaped fracture network model" begin
         d = setup_cross_dfm(n = (3, 3, 3), L = (1.0, 1.0, 1.0))
         sys = ImmiscibleSystem((AqueousPhase(), LiquidPhase()))
@@ -688,6 +818,37 @@ end
         ct_well = JutulDarcy.FracturesFromWellFlowCT(fwc, wc)
         @test ct_well.fracture_cells == fwc
         @test ct_well.well_cells == wc
+    end
+
+    @testset "matrix-fracture cross terms on subdomains" begin
+        d = setup_simple_dfm()
+        model = JutulDarcy.setup_fractured_reservoir_model(d.matrix, d.fractures, :geothermal;
+            thermal = true)
+        rmodel = model.models[:Reservoir]
+        fmodel = model.models[:Fractures]
+        map_f = Jutul.global_map(fmodel.domain)
+        @test map_f isa Jutul.TrivialGlobalMap
+        nc = number_of_cells(rmodel.domain)
+        for T in (JutulDarcy.MatrixFromFractureFlowCT, JutulDarcy.MatrixFromFractureThermalCT)
+            ctp = only(filter(x -> x.cross_term isa T, model.cross_terms))
+            ct = ctp.cross_term
+            # Subdomain with all connected matrix cells, numbered differently
+            # from the global model
+            cells = sort(union(ct.matrix_cells, 1:2:nc))
+            @test length(cells) < nc
+            subres = Jutul.submodel(rmodel, cells)
+            map_r = Jutul.global_map(subres.domain)
+            sub_ct = Jutul.subcrossterm(ct, ctp, subres, fmodel, map_r, map_f, nothing)
+            @test sub_ct isa T
+            @test sub_ct.matrix_cells != ct.matrix_cells
+            @test map(c -> Jutul.global_cell(c, map_r), sub_ct.matrix_cells) == ct.matrix_cells
+            @test sub_ct.fracture_cells == ct.fracture_cells
+            # Connected matrix cells outside the subdomain is an error
+            cells_missing = setdiff(1:nc, ct.matrix_cells[1:1])
+            subres_missing = Jutul.submodel(rmodel, cells_missing)
+            @test_throws ErrorException Jutul.subcrossterm(ct, ctp, subres_missing, fmodel,
+                Jutul.global_map(subres_missing.domain), map_f, nothing)
+        end
     end
 
     @testset "DFM parameter types" begin

@@ -4,16 +4,32 @@
     component_count = Val(MultiComponentFlash.number_of_components(sys.equation_of_state))
     ph_ix = phase_indices(sys)
 
-    X = state.LiquidMassFractions
-    Y = state.VaporMassFractions
     phases = eachphase(model.system)
     dpot = darcy_permeability_potential_differences(face, state, model, flux_type, kgrad, upw, phases)
-    mass_fluxes = darcy_phase_mass_fluxes(face, state, model, flux_type, kgrad, upw, phases, dpot)
-    q = compositional_fluxes!(q, X, Y, mass_fluxes, dpot, upw, aqua, ph_ix, component_count)
+    q = two_point_component_mass_fluxes!(q, state, state, model, upw, dpot)
 
     Dl = phase_diffusivities(state, LiquidPhase())
     Dv = phase_diffusivities(state, VaporPhase())
     return add_diffusive_component_flux(q, Dl, Dv, face, state, model, kgrad, component_count)
+end
+
+"""
+    two_point_component_mass_fluxes!(q, state_l, state_r, model::CompositionalModel, upw, dpot)
+
+Advective component mass fluxes for a compositional model over a connection
+between cell `upw.left` of `state_l` and cell `upw.right` of `state_r`.
+Diffusion is not included.
+"""
+@inline function two_point_component_mass_fluxes!(q, state_l, state_r, model::SimulationModel{<:Any, <:CompositionalSystem, <:Any, <:Any}, upw, dpot)
+    sys = model.system
+    aqua = Val(has_other_phase(sys))
+    component_count = Val(MultiComponentFlash.number_of_components(sys.equation_of_state))
+    ph_ix = phase_indices(sys)
+    phases = eachphase(sys)
+    mass_fluxes = two_point_phase_mass_fluxes(state_l, state_r, model, upw, dpot, phases)
+    X = (state_l.LiquidMassFractions, state_r.LiquidMassFractions)
+    Y = (state_l.VaporMassFractions, state_r.VaporMassFractions)
+    return compositional_fluxes!(q, X, Y, mass_fluxes, dpot, upw, aqua, ph_ix, component_count)
 end
 
 @inline function compositional_fluxes!(q, X, Y, mass_fluxes, dpot, upw, ::Val{false},
@@ -29,12 +45,20 @@ end
     return setindex(q, mass_fluxes[a], N + 1)
 end
 
-@inline function inner_compositional!(q::StaticVector, X, Y, q_l, q_v, dpot_l, dpot_v, upw, ::Val{N}) where N
+@inline function inner_compositional!(q::StaticVector, X::AbstractMatrix, Y::AbstractMatrix, q_l, q_v, dpot_l, dpot_v, upw, component_count)
+    # Mass fractions from a single state
+    return inner_compositional!(q, (X, X), (Y, Y), q_l, q_v, dpot_l, dpot_v, upw, component_count)
+end
+
+@inline function inner_compositional!(q::StaticVector, X::Tuple, Y::Tuple, q_l, q_v, dpot_l, dpot_v, upw, ::Val{N}) where N
+    # X and Y are (left, right) pairs of mass fraction matrices.
     # Static component indices avoid SVector copies and large GPU local-memory buffers.
+    X_l, X_r = X
+    Y_l, Y_r = Y
     return map(q, eachindex(q)) do q_i, i
         if i <= N
-            X_f = upwind(upw, cell -> @inbounds(X[i, cell]), dpot_l)
-            Y_f = upwind(upw, cell -> @inbounds(Y[i, cell]), dpot_v)
+            X_f = phase_upwind(upw, X_l, X_r, i, dpot_l)
+            Y_f = phase_upwind(upw, Y_l, Y_r, i, dpot_v)
             oftype(q_i, q_l*X_f + q_v*Y_f)
         else
             q_i
