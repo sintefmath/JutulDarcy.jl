@@ -392,7 +392,7 @@ end
     H_inj = tables[:enthalpy](p_top, T0)
     @test result.wells[:Injector][:power][end] ≈ result.wells[:Injector][:mass_rate][end]*H_inj rtol = 1e-6
     info = JutulDarcy.well_target_information(:power)
-    @test info.unit_label == "J/s"
+    @test info.unit_label == "W"
     @test info.is_rate
     @test isnothing(JutulDarcy.print_well_result_table(result.wells, :Producer))
 end

@@ -196,8 +196,8 @@ function JutulDarcy.plot_well_results(well_data::Vector, time = missing;
             return ""
         else
             lbl = info.unit_label
-            if is_accumulated[]
-                lbl = replace(lbl, "/s" => "")
+            if is_accumulated[] && info.is_rate
+                lbl = accumulated_unit_label(lbl)
             end
             return lbl
         end
@@ -319,9 +319,11 @@ function JutulDarcy.plot_well_results(well_data::Vector, time = missing;
         if ismissing(info)
             is_rate = false
         else
-            is_rate = endswith(info.unit_label, "/s")
+            is_rate = info.is_rate
+            # Rates are either given per second (e.g. m³/s, converted to per
+            # day for plotting) or in a unit that is a rate in itself (W)
+            per_second = endswith(info.unit_label, "/s")
             lbl = replace(info.unit_label, "/s" => "")
-            @assert info.is_rate == is_rate
             f_u, lbl = well_unit_conversion(unit_sys[], lbl, info)
             if f_u isa Symbol
                 qoi_val = convert_from_si.(qoi_val, f_u)
@@ -330,10 +332,15 @@ function JutulDarcy.plot_well_results(well_data::Vector, time = missing;
             end
         end
         if is_rate
-            if !use_accum
-                lbl *= "/day"
+            if per_second
+                if !use_accum
+                    lbl *= "/day"
+                end
+                factor = factor.*si_unit(:day)
+            elseif use_accum
+                lbl = accumulated_unit_label(lbl)
+                factor = factor.*si_unit(:day)
             end
-            factor = factor.*si_unit(:day)
         end
         y_l[] = lbl
         qoi_val = factor.*qoi_val
@@ -679,4 +686,14 @@ function JutulDarcy.plot_reservoir_measurables(arg...;
     setup_menu(ax2, right, 2, rcolor, right_accumulated)
 
     return fig
+end
+
+function accumulated_unit_label(lbl)
+    if endswith(lbl, "/s")
+        return replace(lbl, "/s" => "")
+    elseif lbl == "W"
+        return "J"
+    else
+        return "$lbl·s"
+    end
 end
