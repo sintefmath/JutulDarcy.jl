@@ -16,6 +16,7 @@ Possible targets (as symbols):
 - :wcut (Water Cut)
 - :temperature (Well Temperature)
 - :mass_rate (Total Surface Mass Rate)
+- :power (Thermal power)
 - :bhp (Bottom Hole Pressure)
 - :lrat (Surface Liquid Rate)
 - :wrat (Surface Water Rate)
@@ -56,6 +57,8 @@ function compute_well_qoi(model::MultiModel, state, forces, well::Symbol, target
             return wstate[:Temperature][1]
         elseif target == :mass_rate
             return fstate[:TotalSurfaceMassRate][pos]
+        elseif target == :power
+            return fstate[:TotalSurfaceMassRate][pos]*fstate[:SurfaceEnthalpy][pos]
         elseif target == :lrat
             target = SurfaceLiquidRateTarget
         elseif target == :wrat

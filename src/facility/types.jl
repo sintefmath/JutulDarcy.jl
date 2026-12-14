@@ -1377,6 +1377,16 @@ function well_target_information(t::Val{:mass_rate})
     )
 end
 
+function well_target_information(t::Val{:power})
+    return well_target_information(
+        symbol = :power,
+        description = "Thermal power",
+        explanation = "Energy rate passing into or out from reservoir from well. The value of a single well depends on the reference of the enthalpy.",
+        unit_type = :energy,
+        unit_label = "J/s"
+    )
+end
+
 function well_target_information(t::Val{:control})
     return well_target_information(
         symbol = :control,

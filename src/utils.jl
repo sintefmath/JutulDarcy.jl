@@ -2193,6 +2193,11 @@ function full_well_outputs(model, states, forces; targets = missing)
             key = WellMerging.merged_well_key(model, w)
             cell = WellMerging.well_top_node(physical_representation(model.models[key]), w)
             outw[:temperature] = map(s -> s[key][:Temperature][cell], states)
+            ctrl_grp = Symbol("$(w)_ctrl")
+            fkey = haskey(first(states), ctrl_grp) ? ctrl_grp : :Facility
+            if haskey(first(states)[fkey], :SurfaceEnthalpy)
+                outw[:power] = well_power_output(model, states, w)
+            end
         end
         for (i, cname) in enumerate(cnames)
             outw[Symbol("$(cname)_mass_rate")] = well_output(model, states, w, forces, i)
@@ -2207,6 +2212,30 @@ function full_well_outputs(model, states, forces; targets = missing)
         out[w] = outw
     end
     return out
+end
+
+"""
+    well_power_output(model, states, well_symbol)
+
+Thermal power (energy rate) of a well for each state in a thermal simulation,
+computed as the total surface mass rate times the specific enthalpy of the fluid
+at the well's top node (`SurfaceEnthalpy`).
+
+The enthalpy is relative to the reference of the fluid model, so the power of a
+single well depends on that reference.
+"""
+function well_power_output(model::MultiModel, states, well_symbol)
+    ctrl_grp = Symbol("$(well_symbol)_ctrl")
+    return map(states) do state
+        if haskey(state, ctrl_grp)
+            fstate = state[ctrl_grp]
+            pos = 1
+        else
+            fstate = state[:Facility]
+            pos = get_well_position(model.models[:Facility].domain, well_symbol)
+        end
+        fstate[:TotalSurfaceMassRate][pos]*fstate[:SurfaceEnthalpy][pos]
+    end
 end
 
 """

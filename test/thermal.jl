@@ -364,6 +364,39 @@ function solve_isothermal_injection(sys, T0; mix = [1.0], density = 1000.0, stat
     return (result, model)
 end
 
+@testset "well power output" begin
+    tables = JutulDarcy.Geothermal.geothermal_setup_tables()
+    T0 = 350.0
+    result, model = solve_isothermal_injection(:geothermal, T0)
+    states = result.result.states
+    fdomain = model.models[:Facility].domain
+    forces = setup_reservoir_forces(model, control = Dict(
+        :Injector => InjectorControl(TotalRateTarget(1e-3), [1.0], density = 1000.0, temperature = T0),
+        :Producer => ProducerControl(BottomHolePressureTarget(140e5))
+    ))
+    for w in (:Injector, :Producer)
+        P = result.wells[w][:power]
+        q = result.wells[w][:mass_rate]
+        @test length(P) == length(states)
+        pos = JutulDarcy.get_well_position(fdomain, w)
+        for (i, state) in enumerate(states)
+            f = state[:Facility]
+            @test P[i] ≈ f[:TotalSurfaceMassRate][pos]*f[:SurfaceEnthalpy][pos]
+            @test P[i] ≈ JutulDarcy.compute_well_qoi(model, state, forces, w, :power)
+        end
+        # Power has the same sign as the mass rate
+        @test all(sign.(P) .== sign.(q))
+    end
+    # The injector power is the rate times the injected enthalpy
+    p_top = states[end][:Injector][:Pressure][1]
+    H_inj = tables[:enthalpy](p_top, T0)
+    @test result.wells[:Injector][:power][end] ≈ result.wells[:Injector][:mass_rate][end]*H_inj rtol = 1e-6
+    info = JutulDarcy.well_target_information(:power)
+    @test info.unit_label == "J/s"
+    @test info.is_rate
+    @test isnothing(JutulDarcy.print_well_result_table(result.wells, :Producer))
+end
+
 @testset "tabulated enthalpy" begin
     tables = JutulDarcy.Geothermal.geothermal_setup_tables()
     for T0 in [300.0, 350.0]
