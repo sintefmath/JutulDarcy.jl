@@ -254,6 +254,16 @@ function setup_case_from_parsed_data(datafile;
         extra_arg[:tracers] = Tracers.TracerFluxType(tracer_types, names = tracers)
     end
 
+    deck_aquifers, aquifer_definitions = AnalyticalAquifers.deck_aquifers(
+        domain, datafile; include_schedule = !skip_forces
+    )
+    if !isempty(deck_aquifers)
+        manual_aquifers = get(kwarg, :aquifers, ())
+        if manual_aquifers isa AnalyticalAquifers.AquiferDomain
+            manual_aquifers = (manual_aquifers,)
+        end
+        extra_arg[:aquifers] = vcat(deck_aquifers, collect(manual_aquifers))
+    end
     t_model_base = @elapsed model = setup_reservoir_model(domain, sys;
         thermal = is_thermal,
         wells = wells,
@@ -360,6 +370,7 @@ function setup_case_from_parsed_data(datafile;
     msg("Complete in $(round(t_state0, sigdigits = 3)) seconds.")
     msg("Setting up parameters.")
     t_prm = @elapsed begin
+        AnalyticalAquifers.initialize_deck_aquifers!(model, state0, deck_aquifers, aquifer_definitions, props)
         t_trans = @elapsed if use_ijk_trans
             tran = reservoir_transmissibility(domain, version = :ijk);
             prm_init = Dict(:Reservoir => Dict(:Transmissibilities => tran))
@@ -817,8 +828,12 @@ end
 
 function parse_forces(model, datafile, sys, wells, controls, limits, cstep, dt, well_forces)
     bc, sources = parse_aquifer_bc(model, datafile, sys)
+    aquifer_forces = AnalyticalAquifers.deck_aquifer_forces(model, datafile, length(controls))
     if length(wells) == 0
-        return setup_reservoir_forces(model, bc = bc, sources = sources)
+        if all(isempty, aquifer_forces)
+            return setup_reservoir_forces(model; bc, sources)
+        end
+        return [setup_reservoir_forces(model; bc, sources, aquifer_forces[i]...) for i in cstep]
     end
     forces = []
     @assert length(controls) == length(limits) == length(well_forces)
@@ -845,6 +860,7 @@ function parse_forces(model, datafile, sys, wells, controls, limits, cstep, dt, 
             sources = sources,
             control = ctrl_s,
             limits = lim_s,
+            aquifer_forces[i]...,
             pairs(wforce)...)
         push!(forces, f)
     end
@@ -2035,7 +2051,7 @@ function parse_control_steps(runspec, props, schedule, sys)
         push!(cstep, ctrl_ix)
     end
 
-    skip = ("WELLSTRE", "WINJGAS", "GINJGAS", "GRUPINJE", "WELLINJE", "WEFAC", "WTEMP", "WTRACER", "WPOLYMER", "FBHPDEF", "WELSPECS")
+    skip = ("WELLSTRE", "WINJGAS", "GINJGAS", "GRUPINJE", "WELLINJE", "WEFAC", "WTEMP", "WTRACER", "WPOLYMER", "FBHPDEF", "WELSPECS", "AQUFLUX")
     bad_kw = Dict{String, Bool}()
     streams = setup_well_streams(wells)
     default_bhp = nothing
@@ -3024,7 +3040,6 @@ function parse_aquifer_bc(model, datafile, sys)
     sol = datafile["SOLUTION"]
     aquchwat = get(sol, "AQUCHWAT", nothing)
     reservoir = reservoir_domain(model)
-    g = physical_representation(reservoir)
     grav = gravity_constant
     if isnothing(aquchwat)
         bc = nothing
@@ -3032,10 +3047,9 @@ function parse_aquifer_bc(model, datafile, sys)
         rho, mix, = select_injector_mixture_spec(sys, "AQUIFER", missing, "WATER")
         mix = tuple(mix...)
         bc = FlowBoundaryCondition{Int, Float64, typeof(mix)}[]
-        acon = sol["AQUANCON"]
-        aquifers = unique(map(first, acon))
-        for aqno in aquifers
-            aquifer = aquchwat[aqno]
+        acon = collect(AnalyticalAquifers.aquifer_records(datafile, "AQUANCON"))
+        for aquifer in aquchwat
+            aqno = first(aquifer)
             datum = aquifer[2]
             bc_type = aquifer[3]
             datum_val = aquifer[4]
@@ -3064,7 +3078,7 @@ function parse_aquifer_bc(model, datafile, sys)
                 end
                 multiplier = con[10]
                 area = con[9]
-                bfaces, bcells = aquifer_connections_to_boundary_faces(g, con[2], con[3], con[4], con[5], con[6], con[7], con[8])
+                bfaces, bcells = aquifer_connections_to_boundary_faces(reservoir, con[2:7]..., uppercase(con[8]))
                 for c in bcells
                     push!(cells, c)
                     push!(multipliers, multiplier)
@@ -3105,13 +3119,11 @@ function parse_aquifer_bc(model, datafile, sys)
             bc = nothing
         end
     end
-    # TODO: Check that there are no aquifers in schedule since this is not
-    # handled.
-
     return (bc, sources)
 end
 
-function aquifer_connections_to_boundary_faces(g, Imin, Imax, Jmin, Jmax, Kmin, Kmax, type)
+function aquifer_connections_to_boundary_faces(reservoir, Imin, Imax, Jmin, Jmax, Kmin, Kmax, type)
+    g = physical_representation(reservoir)
     if Imax == -1
         Imax = typemax(Int)
     end
@@ -3122,21 +3134,32 @@ function aquifer_connections_to_boundary_faces(g, Imin, Imax, Jmin, Jmax, Kmin, 
         Kmax = typemax(Int)
     end
     if type in ("I+", "X+")
-        t = :right
+        t, axis, side = :right, 1, 1
     elseif type in ("I-", "X-")
-        t = :left
+        t, axis, side = :left, 1, -1
     elseif type in ("J+", "Y+")
-        t = :upper
+        t, axis, side = :upper, 2, 1
     elseif type in ("J-", "Y-")
-        t = :lower
+        t, axis, side = :lower, 2, -1
     elseif type in ("K+", "Z+")
-        t = :bottom
+        t, axis, side = :bottom, 3, 1
     elseif type in ("K-", "Z-")
-        t = :top
+        t, axis, side = :top, 3, -1
     else
         error("Bad face type $type")
     end
-    candidates = get_mesh_entity_tag(g, BoundaryFaces(), :direction, t)
+    candidates = get_mesh_entity_tag(g, BoundaryFaces(), :direction, t; throw = false)
+    if ismissing(candidates)
+        # DX/DY/DZ decks have axis-aligned sides and can have sloping K faces.
+        normals = reservoir[:boundary_normals]
+        candidates = Int[]
+        for face in axes(normals, 2)
+            is_k_face = abs(normals[3, face]) > 1e-8
+            if is_k_face == (axis == 3) && side*normals[axis, face] > 1e-8
+                push!(candidates, face)
+            end
+        end
+    end
     cells = g.boundary_faces.neighbors[candidates]
     bfaces = Int[]
     bcells = Int[]

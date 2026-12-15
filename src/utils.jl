@@ -427,6 +427,9 @@ reservoir and that facility.
       primary variables).
 - `diffusion=true`: Enable molecular diffusion when coefficients are present in
   the reservoir domain. Set to `false` to omit diffusion from the model.
+- `aquifers=[]`: Connections created with `setup_aquifer` for analytical
+  aquifer submodels. Each submodel exposes its own parameters and
+  `CumulativeWaterFlow` state.
 
 ## Advanced model setup
 Advanced options govern internals of the simulator, like type of automatic
@@ -515,6 +518,7 @@ low values can lead to slow convergence.
 """
 function setup_reservoir_model(reservoir::DataDomain, system::JutulSystem;
         wells = [],
+        aquifers = [],
         tracers = [],
         secondary_scheme = :fused,
         context = DefaultContext(secondary_scheme = secondary_scheme),
@@ -751,6 +755,14 @@ function setup_reservoir_model(reservoir::DataDomain, system::JutulSystem;
         end
     end
 
+    if aquifers isa AnalyticalAquifers.AquiferDomain
+        aquifers = (aquifers,)
+    end
+    for aquifer in aquifers
+        haskey(models, aquifer.name) &&
+            throw(ArgumentError("Aquifer name $(aquifer.name) is already used by another submodel."))
+        models[aquifer.name] = AnalyticalAquifers.aquifer_model(aquifer, context)
+    end
     # Put it all together as multimodel
     model = reservoir_multimodel(models,
         split_wells = split_wells,
@@ -1920,6 +1932,9 @@ function setup_reservoir_cross_terms!(model::MultiModel)
     for (k, m) in pairs(model.models)
         if k == :Reservoir
             # These are set up from wells via symmetry
+        elseif m.system isa AnalyticalAquifers.AbstractAnalyticalAquifer
+            aquifer = physical_representation(m.domain)
+            AnalyticalAquifers.add_aquifer_cross_terms!(model, k, aquifer, rmodel)
         elseif m.domain isa WellGroup
             well_groups = Dict{Symbol, Vector{Symbol}}()
             for target_well in m.domain.well_symbols
@@ -2077,6 +2092,12 @@ function reservoir_multimodel(models::AbstractDict;
                         end
                     end
                     gpos += 1
+                end
+                aquifer_group = maximum(groups) + 1
+                for (i, m) in enumerate(values(models))
+                    if m.system isa AnalyticalAquifers.AbstractAnalyticalAquifer && !is_block(m)
+                        groups[i] = aquifer_group
+                    end
                 end
             end
             red = :schur_apply

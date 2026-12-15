@@ -106,7 +106,8 @@ function select_reservoir_linear_solver(model, precond = :cpr;
     backend in (:cpu, :cuda, :ka) || throw(ArgumentError(
         "Backend $backend not supported, must be :auto, :cpu, :ka or :cuda."))
 
-    is_cpr = precond == :cpr || precond == :cprw
+    # A scalar reservoir Jacobian already represents the pressure system.
+    is_cpr = precond in (:cpr, :cprw) && Jutul.model_block_size(model) > 1
     if is_ka_backend
         ka_backend = model.context.backend
         if is_ka_cpu
