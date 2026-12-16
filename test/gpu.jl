@@ -68,6 +68,17 @@ function solve_bl_lsolve(; nx = 10, ny = 1, nstep = nx*ny, lsolve = missing, bac
 end
 
 if CUDA.functional()
+    include("aquifer_adaptation.jl")
+    @testset "Aquifer adaptation on CUDA" begin
+        context = KernelAbstractionsContext(CUDA.CUDABackend())
+        model = test_aquifer_adaptation(context, CUDA.cudaconvert)
+        for key in (:CarterTracy, :Fetkovich, :Flux)
+            @test model[key].domain.cells isa CUDA.CuArray
+            @test model[key].domain.weights isa CUDA.CuArray
+        end
+        @test model[:CarterTracy].system.influence.X isa CUDA.CuArray
+        @test model[:CarterTracy].system.influence.F isa CUDA.CuArray
+    end
     include("gpu_flash_derivatives.jl")
     @testset "IndirectionMap on CUDA" begin
         host_map = Jutul.IndirectionMap(Int[1, 2, 3], Int[1, 3, 4])

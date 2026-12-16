@@ -3,6 +3,7 @@ module Aquifers
 using Jutul
 using LinearAlgebra: norm
 import ForwardDiff
+import Adapt
 import ..JutulDarcy
 import ..JutulDarcy: AqueousPhase, LiquidPhase, CompositionalSystem, get_phases,
     component_names, has_other_phase, reference_densities, gravity_constant,
@@ -12,6 +13,7 @@ import ..JutulDarcy: AqueousPhase, LiquidPhase, CompositionalSystem, get_phases,
 export setup_aquifer
 
 include("types.jl")
+include("adapt.jl")
 include("constructors.jl")
 include("parameters.jl")
 include("equations.jl")

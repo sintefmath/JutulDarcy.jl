@@ -14,8 +14,8 @@ struct ConstantFluxAquifer{P} <: AbstractAnalyticalAquifer
     parameters::P
 end
 
-struct AquiferDomain{A, I, W, G} <: JutulDomain
-    name::Symbol
+struct AquiferDomain{N, A, I, W, G} <: JutulDomain
+    name::N
     system::A
     cells::I
     weights::W
