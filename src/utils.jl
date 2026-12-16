@@ -427,6 +427,9 @@ reservoir and that facility.
       primary variables).
 - `diffusion=true`: Enable molecular diffusion when coefficients are present in
   the reservoir domain. Set to `false` to omit diffusion from the model.
+- `aquifers=[]`: Connections created with `setup_aquifer` for analytical
+  aquifer submodels. Each submodel exposes its own parameters and
+  `CumulativeWaterFlow` state.
 
 ## Advanced model setup
 Advanced options govern internals of the simulator, like type of automatic
@@ -515,6 +518,7 @@ low values can lead to slow convergence.
 """
 function setup_reservoir_model(reservoir::DataDomain, system::JutulSystem;
         wells = [],
+        aquifers = [],
         tracers = [],
         secondary_scheme = :fused,
         context = DefaultContext(secondary_scheme = secondary_scheme),
@@ -751,6 +755,14 @@ function setup_reservoir_model(reservoir::DataDomain, system::JutulSystem;
         end
     end
 
+    if aquifers isa Aquifers.AquiferDomain
+        aquifers = (aquifers,)
+    end
+    for aquifer in aquifers
+        haskey(models, aquifer.name) &&
+            throw(ArgumentError("Aquifer name $(aquifer.name) is already used by another submodel."))
+        models[aquifer.name] = Aquifers.aquifer_model(aquifer, context)
+    end
     # Put it all together as multimodel
     model = reservoir_multimodel(models,
         split_wells = split_wells,
@@ -1920,6 +1932,9 @@ function setup_reservoir_cross_terms!(model::MultiModel)
     for (k, m) in pairs(model.models)
         if k == :Reservoir
             # These are set up from wells via symmetry
+        elseif m.system isa Aquifers.AbstractAnalyticalAquifer
+            aquifer = physical_representation(m.domain)
+            Aquifers.add_aquifer_cross_terms!(model, k, aquifer, rmodel)
         elseif m.domain isa WellGroup
             well_groups = Dict{Symbol, Vector{Symbol}}()
             for target_well in m.domain.well_symbols
@@ -2077,6 +2092,15 @@ function reservoir_multimodel(models::AbstractDict;
                         end
                     end
                     gpos += 1
+                end
+                # Scalar aquifers can share the facility group. Without a
+                # facility, keep them in the first scalar well group.
+                facility = findfirst(isequal(:Facility), mkeys)
+                aquifer_group = isnothing(facility) ? 2 : groups[facility]
+                for (i, m) in enumerate(values(models))
+                    if m.system isa Aquifers.AbstractAnalyticalAquifer && !is_block(m)
+                        groups[i] = aquifer_group
+                    end
                 end
             end
             red = :schur_apply
@@ -2783,7 +2807,7 @@ function reservoir_transmissibility(d::DataDomain; version = missing)
         else
             ntg = ones(nc)
         end
-        T, num_aquifer_faces = set_aquifer_transmissibilities!(
+        T, num_aquifer_faces = Aquifers.set_aquifer_transmissibilities!(
             T,
             g, d[:permeability], ntg,
             aquifers,
@@ -2804,71 +2828,6 @@ function reservoir_transmissibility(d::DataDomain; version = missing)
         end
     end
     return T
-end
-
-function set_aquifer_transmissibilities!(T, mesh, perm, ntg, aquifers, cell_centroids, bnd_centroids, bnd_neighbors, bnd_areas)
-    num_aquifer_faces = 0
-    # Connections to the reservoir
-    for (aq_id, aquifer) in pairs(aquifers)
-        aqprm = aquifer.aquifer_cells[1]
-        aquifer_cell = aqprm.cell
-        R = aqprm.length/2.0
-        for (bface, face, opt, tmult) in zip(
-                aquifer.boundary_faces,
-                aquifer.added_faces,
-                aquifer.trans_option,
-                aquifer.boundary_transmult
-            )
-            area_reservoir = bnd_areas[bface]
-            reservoir_cell = bnd_neighbors[bface]
-            dist = norm(bnd_centroids[bface] - cell_centroids[reservoir_cell])
-            num_aquifer_faces += 1
-            is_vertical = mesh_entity_has_tag(mesh, BoundaryFaces(), :orientation, :vertical, bface)
-
-            if mesh_entity_has_tag(mesh, BoundaryFaces(), :ijk_orientation, :j, bface)
-                dir = 2
-            elseif mesh_entity_has_tag(mesh, BoundaryFaces(), :ijk_orientation, :k, bface)
-                dir = 3
-            else
-                dir = 1
-            end
-            if is_vertical
-                ntg_face = ntg[reservoir_cell]
-            else
-                ntg_face = 1.0
-            end
-            T_reservoir = perm[dir, reservoir_cell]*area_reservoir*ntg_face/dist
-
-            if opt == 0
-                area_aquifer = aqprm.area
-            else
-                @assert opt == 1 "Option for aquifer transmissibility expected to be 1 or 0, was $opt"
-                area_aquifer = area_reservoir
-            end
-            T_aquifer = area_aquifer*aqprm.permeability/R
-            effective_trans = tmult/(1.0/T_reservoir + 1.0/T_aquifer)
-            if isfinite(effective_trans)
-                T[face] = effective_trans
-            else
-                @error "Non-finite aquifer transmissibility for numerical aquifer $aq_id, setting to zero" T_aquifer T_reservoir aqprm
-                T[face] = 0.0
-            end
-        end
-    end
-    # Aquifer internal connections
-    for (aq_id, aquifer) in pairs(aquifers)
-        aqprms = aquifer.aquifer_cells
-        @assert length(aquifer.aquifer_faces) == length(aqprms)-1
-        for (i, face) in enumerate(aquifer.aquifer_faces)
-            num_aquifer_faces += 1
-            curr = aqprms[i]
-            next = aqprms[i+1]
-            T_c = curr.area*curr.permeability/(curr.length/2.0)
-            T_n = next.area*next.permeability/(next.length/2.0)
-            T[face] = 1.0/(1.0/T_c + 1.0/T_n)
-        end
-    end
-    return (T, num_aquifer_faces)
 end
 
 function get_ijk_face_dir(g, N)

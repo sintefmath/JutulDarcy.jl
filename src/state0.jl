@@ -283,7 +283,10 @@ function setup_reservoir_state(model::MultiModel, equil::Union{Missing, Vector, 
             continue
         end
         W = model.models[k]
-        if W.domain isa WellGroup
+        if W.system isa Aquifers.AbstractAnalyticalAquifer
+            init[k] = Dict{Symbol, Any}()
+            continue
+        elseif W.domain isa WellGroup
             # We do this in a second pass
             continue
         else

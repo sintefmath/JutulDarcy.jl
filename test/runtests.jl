@@ -31,6 +31,14 @@ end
     include("singlephase.jl")
 end
 
+@testitem "Analytical aquifers" tags = [:ci_flow, :flow, :aquifers] begin
+    include("analytical_aquifers.jl")
+end
+
+@testitem "Aquifer adaptation" tags = [:ci_backends, :backends, :aquifers] begin
+    include("aquifer_adaptation.jl")
+end
+
 @testitem "KernelAbstractions single model" tags = [:ci_backends, :backends, :kernel_abstractions, :gpu, :flow] begin
     include("kernel_abstractions.jl")
     include("well_presolve_ka.jl")
