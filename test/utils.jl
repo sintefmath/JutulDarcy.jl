@@ -168,3 +168,21 @@ end
     columns = [sort(unique(mod1.(findall(isequal(i), p), 10))) for i in 1:2]
     @test sort(columns) == [1:5, 6:10]
 end
+
+@testset "InjectorControl isequal" begin
+    rate = 1e-3
+    base = InjectorControl(TotalRateTarget(rate), [1.0], density = 1000.0, temperature = 300.0)
+    @test isequal(base, InjectorControl(TotalRateTarget(rate), [1.0], density = 1000.0, temperature = 300.0))
+    # Different target, same temperature: must not compare equal.
+    @test !isequal(base, InjectorControl(TotalRateTarget(2rate), [1.0], density = 1000.0, temperature = 300.0))
+    @test !isequal(base, InjectorControl(BottomHolePressureTarget(200e5), [1.0], density = 1000.0, temperature = 300.0))
+    # Different temperature, same target: must not compare equal.
+    @test !isequal(base, InjectorControl(TotalRateTarget(rate), [1.0], density = 1000.0, temperature = 310.0))
+    # Forces that differ only in the injector target must not be merged when
+    # deduplicating forces (used e.g. by coarsen_reservoir_case).
+    f1 = (Facility = (control = Dict(:I => base),),)
+    f2 = (Facility = (control = Dict(:I => InjectorControl(TotalRateTarget(2rate), [1.0], density = 1000.0, temperature = 300.0)),),)
+    mapping = Jutul.unique_forces_and_mapping([f1, f2, f2], ones(3))
+    @test length(mapping.forces) == 2
+    @test mapping.timesteps_to_forces == [1, 2, 2]
+end
