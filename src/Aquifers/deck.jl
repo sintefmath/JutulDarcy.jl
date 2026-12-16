@@ -66,17 +66,26 @@ function deck_aquifer_system(::Val{:AQUCT}, rec, tables)
     # AQUCT can default the datum pressure to equilibrium. The initial
     # reservoir state is available later, before parameters are collected.
     return CarterTracyAquifer(;
-        initial_pressure = default_datum_pressure(pressure), datum_depth = depth,
-        permeability = perm, porosity = poro, compressibility = comp, inner_radius = radius,
-        thickness, influence_angle = angle, influence_table = table
+        initial_pressure = default_datum_pressure(pressure),
+        datum_depth = depth,
+        permeability = perm,
+        porosity = poro,
+        compressibility = comp,
+        inner_radius = radius,
+        thickness,
+        influence_angle = angle,
+        influence_table = table
     )
 end
 
 function deck_aquifer_system(::Val{:AQUFETP}, rec, tables)
     _, depth, pressure, volume, comp, productivity = rec
     return FetkovichAquifer(;
-        initial_pressure = default_datum_pressure(pressure), datum_depth = depth,
-        initial_water_volume = volume, compressibility = comp, productivity_index = productivity
+        initial_pressure = default_datum_pressure(pressure),
+        datum_depth = depth,
+        initial_water_volume = volume,
+        compressibility = comp,
+        productivity_index = productivity
     )
 end
 
@@ -97,7 +106,7 @@ function deck_aquifer_connections(reservoir, connections, id, system)
         rec[1] == id || continue
         uppercase(rec[11]) == "NO" ||
             throw(ArgumentError("AQUANCON interior connections are unsupported for aquifer $id."))
-        faces, connected = JutulDarcy.aquifer_connections_to_boundary_faces(
+        faces, connected = aquifer_connections_to_boundary_faces(
             reservoir, rec[2:7]..., uppercase(rec[8])
         )
         for (face, cell) in zip(faces, connected)
@@ -154,7 +163,7 @@ function initialize_deck_aquifers!(model, state0, aquifers, definitions, props)
             centroids = reservoir.data_domain[:cell_centroids]
             p_aq = 0.0
             for (c, weight) in zip(input.cells, input.weights)
-                p = water_pressure(state, reservoir, phase, c)
+                p = phase_pressure(reservoir, state, phase, c)
                 density = state[:PhaseMassDensities][phase, c]
                 depth = centroids[3, c]
                 p_aq += weight*(p - input.gravity*density*(depth - datum))
@@ -195,4 +204,151 @@ function deck_aquifer_forces(model, datafile, ncontrols)
         push!(forces, copy(overrides))
     end
     return forces
+end
+
+function parse_aquifer_bc(model, datafile, sys)
+    bc = nothing
+    sources = nothing
+    sol = datafile["SOLUTION"]
+    aquchwat = get(sol, "AQUCHWAT", nothing)
+    reservoir = reservoir_domain(model)
+    grav = gravity_constant
+    if isnothing(aquchwat)
+        bc = nothing
+    else
+        rho, mix, = select_injector_mixture_spec(sys, "AQUIFER", missing, "WATER")
+        mix = tuple(mix...)
+        bc = FlowBoundaryCondition{Int, Float64, typeof(mix)}[]
+        acon = collect(aquifer_records(datafile, "AQUANCON"))
+        for aquifer in aquchwat
+            aqno = first(aquifer)
+            datum = aquifer[2]
+            bc_type = aquifer[3]
+            datum_val = aquifer[4]
+            if bc_type == "HEAD"
+                p_datum = si_unit(:atmosphere) + grav*rho*(datum_val - datum)
+            else
+                p_datum = datum_val
+            end
+            PI = aquifer[5]
+            minv, maxv = aquifer[8:9]
+            if isfinite(minv) || isfinite(maxv)
+                jutul_message("Aquifer $aqno", "Non-defaulted pressure limits ($minv,$maxv) detected. They will be ignored.")
+            end
+            ignore_depth = aquifer[13] == "YES"
+            temperature = aquifer[15]
+            if isnan(temperature)
+                temperature = 273.15
+            end
+            # Areas, cells, faces of candidates
+            areas = Float64[]
+            multipliers = Float64[]
+            cells = Int[]
+            for con in acon
+                if con[1] != aqno
+                    continue
+                end
+                multiplier = con[10]
+                area = con[9]
+                bfaces, bcells = aquifer_connections_to_boundary_faces(reservoir, con[2:7]..., uppercase(con[8]))
+                for c in bcells
+                    push!(cells, c)
+                    push!(multipliers, multiplier)
+                end
+                if isnan(area)
+                    for f in bfaces
+                        push!(areas, reservoir[:boundary_areas][f])
+                    end
+                else
+                    for _ in bfaces
+                        push!(areas, area)
+                    end
+                end
+            end
+            area_total = sum(areas)
+            @. areas /= area_total
+            # Scale by typical water viscosity
+            scale = 0.01*si_unit(:poise)
+            PI_actual = PI.*scale.*areas.*multipliers
+            cc = reservoir[:cell_centroids]
+            for (c, PI_c) in zip(cells, PI_actual)
+                if ignore_depth
+                    p = p_datum
+                else
+                    depth = cc[3, c]
+                    p = p_datum + grav*rho*(depth - datum)
+                end
+                bc_c = FlowBoundaryCondition(c, p, temperature,
+                    trans_flow = PI_c,
+                    trans_thermal = 0.0, # Maybe not correct?
+                    density = rho,
+                    fractional_flow = mix
+                )
+                push!(bc, bc_c)
+            end
+        end
+        if length(bc) == 0
+            bc = nothing
+        end
+    end
+    return (bc, sources)
+end
+
+function aquifer_connections_to_boundary_faces(reservoir, Imin, Imax, Jmin, Jmax, Kmin, Kmax, type)
+    g = physical_representation(reservoir)
+    if Imax == -1
+        Imax = typemax(Int)
+    end
+    if Jmax == -1
+        Jmax = typemax(Int)
+    end
+    if Kmax == -1
+        Kmax = typemax(Int)
+    end
+    if type in ("I+", "X+")
+        t, axis, side = :right, 1, 1
+    elseif type in ("I-", "X-")
+        t, axis, side = :left, 1, -1
+    elseif type in ("J+", "Y+")
+        t, axis, side = :upper, 2, 1
+    elseif type in ("J-", "Y-")
+        t, axis, side = :lower, 2, -1
+    elseif type in ("K+", "Z+")
+        t, axis, side = :bottom, 3, 1
+    elseif type in ("K-", "Z-")
+        t, axis, side = :top, 3, -1
+    else
+        error("Bad face type $type")
+    end
+    candidates = get_mesh_entity_tag(g, BoundaryFaces(), :direction, t; throw = false)
+    if ismissing(candidates)
+        # DX/DY/DZ decks have axis-aligned sides and can have sloping K faces.
+        normals = reservoir[:boundary_normals]
+        candidates = Int[]
+        for face in axes(normals, 2)
+            is_k_face = abs(normals[3, face]) > 1e-8
+            if is_k_face == (axis == 3) && side*normals[axis, face] > 1e-8
+                push!(candidates, face)
+            end
+        end
+    end
+    cells = g.boundary_faces.neighbors[candidates]
+    bfaces = Int[]
+    bcells = Int[]
+
+    for (f, c) in zip(candidates, cells)
+        i, j, k = cell_ijk(g, c)
+        if i < Imin || i > Imax
+            continue
+        end
+        if j < Jmin || j > Jmax
+            continue
+        end
+        if k < Kmin || k > Kmax
+            continue
+        end
+        push!(bfaces, f)
+        push!(bcells, c)
+    end
+    return (bfaces, bcells)
 end

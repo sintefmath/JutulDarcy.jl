@@ -254,12 +254,12 @@ function setup_case_from_parsed_data(datafile;
         extra_arg[:tracers] = Tracers.TracerFluxType(tracer_types, names = tracers)
     end
 
-    deck_aquifers, aquifer_definitions = AnalyticalAquifers.deck_aquifers(
+    deck_aquifers, aquifer_definitions = Aquifers.deck_aquifers(
         domain, datafile; include_schedule = !skip_forces
     )
     if !isempty(deck_aquifers)
         manual_aquifers = get(kwarg, :aquifers, ())
-        if manual_aquifers isa AnalyticalAquifers.AquiferDomain
+        if manual_aquifers isa Aquifers.AquiferDomain
             manual_aquifers = (manual_aquifers,)
         end
         extra_arg[:aquifers] = vcat(deck_aquifers, collect(manual_aquifers))
@@ -370,7 +370,7 @@ function setup_case_from_parsed_data(datafile;
     msg("Complete in $(round(t_state0, sigdigits = 3)) seconds.")
     msg("Setting up parameters.")
     t_prm = @elapsed begin
-        AnalyticalAquifers.initialize_deck_aquifers!(model, state0, deck_aquifers, aquifer_definitions, props)
+        Aquifers.initialize_deck_aquifers!(model, state0, deck_aquifers, aquifer_definitions, props)
         t_trans = @elapsed if use_ijk_trans
             tran = reservoir_transmissibility(domain, version = :ijk);
             prm_init = Dict(:Reservoir => Dict(:Transmissibilities => tran))
@@ -827,8 +827,8 @@ function handle_wells_without_active_perforations!(bad_wells, completions, contr
 end
 
 function parse_forces(model, datafile, sys, wells, controls, limits, cstep, dt, well_forces)
-    bc, sources = parse_aquifer_bc(model, datafile, sys)
-    aquifer_forces = AnalyticalAquifers.deck_aquifer_forces(model, datafile, length(controls))
+    bc, sources = Aquifers.parse_aquifer_bc(model, datafile, sys)
+    aquifer_forces = Aquifers.deck_aquifer_forces(model, datafile, length(controls))
     if length(wells) == 0
         if all(isempty, aquifer_forces)
             return setup_reservoir_forces(model; bc, sources)
@@ -880,7 +880,7 @@ function parse_state0(model, datafile; normalize = true, cell_nz = 1)
     end
     if haskey(reservoir, :numerical_aquifers)
         # Aquifers are a special case
-        initialize_numerical_aquifers!(init, rmodel, reservoir[:numerical_aquifers])
+        Aquifers.initialize_numerical_aquifers!(init, rmodel, reservoir[:numerical_aquifers])
     end
 
     if haskey(rmodel.primary_variables, :Temperature) && !haskey(init, :Temperature)
@@ -1107,63 +1107,6 @@ function parse_state0_direct_assignment(model, datafile)
     return init
 end
 
-function initialize_numerical_aquifers!(init, rmodel, aquifers)
-    p = init[:Pressure]
-    sys = rmodel.system
-    if haskey(init, :OverallMoleFractions)
-        # Compositional
-        cnames = lowercase.(component_names(sys))
-        pos = findfirst(isequal("h2o"), cnames)
-        if isnothing(pos)
-            pos = findfirst(isequal("water"), cnames)
-        end
-        if isnothing(pos)
-            jutul_message("Did not find water component for aquifers, will not change composition", color = :yellow)
-        else
-            z = init[:OverallMoleFractions]
-            for (id, aquifer) in pairs(aquifers)
-                cells = map(x -> x.cell, aquifer.aquifer_cells)
-                n_hc = size(z, 1)
-                if pos <= n_hc
-                    @. z[:, cells] = 0.0
-                    @. z[pos, cells] = 1.0
-                else
-                    # Water is a separate phase, just put some species.
-                    @. z[:, cells] = 1.0/n_hc
-                end
-            end
-        end
-    elseif haskey(init, :ImmiscibleSaturation)
-        # Black-oil
-        sw = init[:ImmiscibleSaturation]
-        for (id, aquifer) in pairs(aquifers)
-            cells = map(x -> x.cell, aquifer.aquifer_cells)
-            sw[cells] .= 1.0
-        end
-    else
-        # Immiscible model
-        ix = findfirst(isequal(AqueousPhase()), get_phases(sys))
-        if isnothing(ix)
-            s = init[:Saturations]
-            for (id, aquifer) in pairs(aquifers)
-                cells = map(x -> x.cell, aquifer.aquifer_cells)
-                s[:, cells] .= 0.0
-                s[ix, cells] .= 1.0
-            end
-        end
-    end
-
-    for (id, aquifer) in pairs(aquifers)
-        for aqprm in aquifer.aquifer_cells
-            cell = aqprm.cell
-            pa = aqprm.pressure
-            if isfinite(pa) && pa > DEFAULT_MINIMUM_PRESSURE
-                p[cell] = pa
-            end
-        end
-    end
-    return init
-end
 """
     res = reservoir_domain(data_file)
     reservoir_domain(data_file::AbstractDict; cpgrid_geometry = true, repair_zcorn = true, process_pinch = true)
@@ -1236,12 +1179,7 @@ function reservoir_domain(data_file::AbstractDict;
                 multpv[i] = v
             end
         end
-        if !isnothing(aquifers)
-            # Avoid MULTPV for aquifer cells
-            for (aq_id, aqprm) in pairs(aquifers)
-                multpv[aqprm.cell] = 1.0
-            end
-        end
+        Aquifers.set_numerical_aquifer_multipliers!(multpv, aquifers)
         extra_data_arg[:pore_volume_multiplier] = multpv
     end
 
@@ -1412,30 +1350,7 @@ function reservoir_domain(data_file::AbstractDict;
         end
     end
 
-    if !isnothing(aquifers)
-        for (aq_id, aquifer) in pairs(aquifers)
-            for aqprm in aquifer.aquifer_cells
-                # Set satnum, pvtnum, static props and verify that cell is present.
-                cell = aqprm.cell
-                @assert cell <= nc "Numerical aquifer with id $aq_id exceeds number of cells $nc in mesh. Possible failure in aquifer processing."
-                satnum[cell] = aqprm.satnum
-                pvtnum[cell] = aqprm.pvtnum
-                perm[:, cell] .= aqprm.permeability
-                poro[cell] = aqprm.porosity
-            end
-        end
-        for (k, v) in extra_data_arg
-            if k == :net_to_gross
-                for (aq_id, aquifer) in pairs(aquifers)
-                    for aqprm in aquifer.aquifer_cells
-                        cell = aqprm.cell
-                        # Net to gross should not be set for aquifers?
-                        v[cell] = 1.0
-                    end
-                end
-            end
-        end
-    end
+    Aquifers.set_numerical_aquifer_properties!(perm, poro, satnum, pvtnum, extra_data_arg, aquifers)
 
     set_scaling_arguments!(extra_data_arg, active_ix, data_file)
 
@@ -1485,22 +1400,7 @@ function reservoir_domain(data_file::AbstractDict;
         end
     end
 
-    # pinch_face = get_mesh_entity_tag(G, Faces(), :cpgrid_connection_type, :pinched, throw = false)
-    if !isnothing(aquifers)
-        domain[:numerical_aquifers, nothing] = aquifers
-        vol = domain[:volumes]
-        centroids = domain[:cell_centroids]
-        for (aq_id, aquifer) in pairs(aquifers)
-            for aqprm in aquifer.aquifer_cells
-                cell = aqprm.cell
-                A = aqprm.area
-                L = aqprm.length
-                D = aqprm.depth
-                vol[cell] = A*L
-                centroids[3, cell] = D
-            end
-        end
-    end
+    Aquifers.set_numerical_aquifer_geometry!(domain, aquifers)
     if has("THERMAL") && haskey(grid, "THCONR")
         # THCONR already includes both solid and fluid contributions.
         domain[:bulk_thermal_conductivity] = grid["THCONR"][active_ix]
@@ -3032,151 +2932,4 @@ function apply_welopen!(controls, compdat, wk, controls_if_active)
             end
         end
     end
-end
-
-function parse_aquifer_bc(model, datafile, sys)
-    bc = nothing
-    sources = nothing
-    sol = datafile["SOLUTION"]
-    aquchwat = get(sol, "AQUCHWAT", nothing)
-    reservoir = reservoir_domain(model)
-    grav = gravity_constant
-    if isnothing(aquchwat)
-        bc = nothing
-    else
-        rho, mix, = select_injector_mixture_spec(sys, "AQUIFER", missing, "WATER")
-        mix = tuple(mix...)
-        bc = FlowBoundaryCondition{Int, Float64, typeof(mix)}[]
-        acon = collect(AnalyticalAquifers.aquifer_records(datafile, "AQUANCON"))
-        for aquifer in aquchwat
-            aqno = first(aquifer)
-            datum = aquifer[2]
-            bc_type = aquifer[3]
-            datum_val = aquifer[4]
-            if bc_type == "HEAD"
-                p_datum = si_unit(:atmosphere) + grav*rho*(datum_val - datum)
-            else
-                p_datum = datum_val
-            end
-            PI = aquifer[5]
-            minv, maxv = aquifer[8:9]
-            if isfinite(minv) || isfinite(maxv)
-                jutul_message("Aquifer $aqno", "Non-defaulted pressure limits ($minv,$maxv) detected. They will be ignored.")
-            end
-            ignore_depth = aquifer[13] == "YES"
-            temperature = aquifer[15]
-            if isnan(temperature)
-                temperature = 273.15
-            end
-            # Areas, cells, faces of candidates
-            areas = Float64[]
-            multipliers = Float64[]
-            cells = Int[]
-            for con in acon
-                if con[1] != aqno
-                    continue
-                end
-                multiplier = con[10]
-                area = con[9]
-                bfaces, bcells = aquifer_connections_to_boundary_faces(reservoir, con[2:7]..., uppercase(con[8]))
-                for c in bcells
-                    push!(cells, c)
-                    push!(multipliers, multiplier)
-                end
-                if isnan(area)
-                    for f in bfaces
-                        push!(areas, reservoir[:boundary_areas][f])
-                    end
-                else
-                    for _ in bfaces
-                        push!(areas, area)
-                    end
-                end
-            end
-            area_total = sum(areas)
-            @. areas /= area_total
-            # Scale by typical water viscosity
-            scale = 0.01*si_unit(:poise)
-            PI_actual = PI.*scale.*areas.*multipliers
-            cc = reservoir[:cell_centroids]
-            for (c, PI_c) in zip(cells, PI_actual)
-                if ignore_depth
-                    p = p_datum
-                else
-                    depth = cc[3, c]
-                    p = p_datum + grav*rho*(depth - datum)
-                end
-                bc_c = FlowBoundaryCondition(c, p, temperature,
-                    trans_flow = PI_c,
-                    trans_thermal = 0.0, # Maybe not correct?
-                    density = rho,
-                    fractional_flow = mix
-                )
-                push!(bc, bc_c)
-            end
-        end
-        if length(bc) == 0
-            bc = nothing
-        end
-    end
-    return (bc, sources)
-end
-
-function aquifer_connections_to_boundary_faces(reservoir, Imin, Imax, Jmin, Jmax, Kmin, Kmax, type)
-    g = physical_representation(reservoir)
-    if Imax == -1
-        Imax = typemax(Int)
-    end
-    if Jmax == -1
-        Jmax = typemax(Int)
-    end
-    if Kmax == -1
-        Kmax = typemax(Int)
-    end
-    if type in ("I+", "X+")
-        t, axis, side = :right, 1, 1
-    elseif type in ("I-", "X-")
-        t, axis, side = :left, 1, -1
-    elseif type in ("J+", "Y+")
-        t, axis, side = :upper, 2, 1
-    elseif type in ("J-", "Y-")
-        t, axis, side = :lower, 2, -1
-    elseif type in ("K+", "Z+")
-        t, axis, side = :bottom, 3, 1
-    elseif type in ("K-", "Z-")
-        t, axis, side = :top, 3, -1
-    else
-        error("Bad face type $type")
-    end
-    candidates = get_mesh_entity_tag(g, BoundaryFaces(), :direction, t; throw = false)
-    if ismissing(candidates)
-        # DX/DY/DZ decks have axis-aligned sides and can have sloping K faces.
-        normals = reservoir[:boundary_normals]
-        candidates = Int[]
-        for face in axes(normals, 2)
-            is_k_face = abs(normals[3, face]) > 1e-8
-            if is_k_face == (axis == 3) && side*normals[axis, face] > 1e-8
-                push!(candidates, face)
-            end
-        end
-    end
-    cells = g.boundary_faces.neighbors[candidates]
-    bfaces = Int[]
-    bcells = Int[]
-
-    for (f, c) in zip(candidates, cells)
-        i, j, k = cell_ijk(g, c)
-        if i < Imin || i > Imax
-            continue
-        end
-        if j < Jmin || j > Jmax
-            continue
-        end
-        if k < Kmin || k > Kmax
-            continue
-        end
-        push!(bfaces, f)
-        push!(bcells, c)
-    end
-    return (bfaces, bcells)
 end

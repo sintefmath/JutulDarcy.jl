@@ -186,13 +186,8 @@ end
 end
 
 @inline function capillary_gradient(pc, c_l, c_r, ph, ph_ref)
-    if ph == ph_ref
-        Δp_c = zero(eltype(pc))
-    else
-        pos = ph - (ph > ph_ref)
-        Δp_c = @inbounds pc[pos, c_r] - pc[pos, c_l]
-    end
-    return Δp_c
+    return phase_capillary_pressure(pc, ph, ph_ref, c_r) -
+        phase_capillary_pressure(pc, ph, ph_ref, c_l)
 end
 
 """

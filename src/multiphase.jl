@@ -637,6 +637,21 @@ end
     return(pc, ref_index)
 end
 
+@inline phase_capillary_pressure(::Nothing, phase, reference, cell) = 0.0
+
+@inline function phase_capillary_pressure(pc, phase, reference, cell)
+    if phase == reference
+        return zero(eltype(pc))
+    end
+    row = phase - (phase > reference)
+    return @inbounds pc[row, cell]
+end
+
+@inline function phase_pressure(model, state, phase, cell)
+    pc, reference = capillary_pressure(model, state)
+    return state[:Pressure][cell] + phase_capillary_pressure(pc, phase, reference, cell)
+end
+
 @inline get_reference_phase_index(::SinglePhaseSystem{P, F, Ref}) where {P, F, Ref} = Ref
 
 """
