@@ -12,9 +12,9 @@ module JutulDarcyCUDAExt
     include("cpr.jl")
 
     using PrecompileTools: @compile_workload
-    function precompile_workloads(; strict = false, owner = nothing)
+    function precompile_workloads(; strict = false, owner = nothing, run_case = nothing)
         if JutulDarcy.PRECOMPILE_GPU && CUDA.functional() && CUDA.has_cuda_gpu()
-            JutulDarcy.precompile_runner(:ka_cuda; strict, owner)
+            JutulDarcy.precompile_runner(:ka_cuda; strict, owner, run_case)
         end
     end
     @compile_workload begin

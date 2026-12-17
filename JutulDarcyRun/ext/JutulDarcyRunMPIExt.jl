@@ -1,9 +1,12 @@
+module JutulDarcyRunMPIExt
+
+import MPI, JutulDarcy, JutulDarcyRun
 using Jutul: Cells, JutulCase, degrees_of_freedom_per_entity, simulate!
 using JutulDarcy: ReservoirSimResult, setup_reservoir_simulator
-using JutulDarcy.JutulDarcyRun: check_solver_layout, limit_case, load_case,
+using JutulDarcyRun: check_solver_layout, limit_case, load_case,
     publish_output, simulation_kwargs, with_run_log
 
-function JutulDarcy.JutulDarcyRun.run_mpi_case(path, extension, output_dir, name, _mode, args; kwarg)
+function JutulDarcyRun.run_mpi_case(path, extension, output_dir, name, _mode, args; kwarg)
     MPI.Init()
     comm = MPI.COMM_WORLD
     rank = MPI.Comm_rank(comm)
@@ -73,27 +76,8 @@ function run_mpi_simulation(case::JutulCase, output_dir, name, comm, args; kwarg
     return nothing
 end
 
-function can_run_mpi_precompile()
-    MPI.Finalized() && return false
-    MPI.Initialized() && return MPI.Comm_size(MPI.COMM_WORLD) == 1
-    # An uninitialized compiler worker can inherit a rank's launcher environment.
-    return !any(key -> haskey(ENV, key), (
-        "OMPI_COMM_WORLD_RANK", "PMI_RANK", "PMIX_RANK", "MPI_LOCALRANKID",
-        "MV2_COMM_WORLD_RANK", "SLURM_PROCID",
-    ))
+function JutulDarcyRun.warmup_mpi_case(case, dir, args)
+    run_mpi_simulation(case, dir, "case", MPI.COMM_WORLD, args)
 end
 
-function precompile_workloads(; strict = false, owner = nothing)
-    JutulDarcy.PRECOMPILE_MPI || return nothing
-    can_run_mpi_precompile() || return nothing
-    MPI.Init()
-    comm = MPI.COMM_WORLD
-    MPI.Comm_size(comm) == 1 || return nothing
-    run_case(case, dir, name, args) = run_mpi_simulation(case, dir, name, comm, args)
-    return JutulDarcy.precompile_runner(:mpi; strict, owner, run_case)
-end
-
-using PrecompileTools: @compile_workload
-@compile_workload begin
-    precompile_workloads(; owner = @__MODULE__)
 end

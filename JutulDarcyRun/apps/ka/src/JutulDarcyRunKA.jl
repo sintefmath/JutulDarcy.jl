@@ -1,7 +1,7 @@
 module JutulDarcyRunKA
 
 import JutulDarcy
-using JutulDarcy.JutulDarcyRun: run_cli
+using JutulDarcyRun: run_cli
 
 function (@main)(args)
     return run_cli(args, "jdrun-ka", :ka)

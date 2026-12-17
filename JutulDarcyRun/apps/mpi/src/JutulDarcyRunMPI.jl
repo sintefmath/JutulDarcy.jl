@@ -4,7 +4,7 @@ import HYPRE
 import MPI
 import PartitionedArrays
 import JutulDarcy
-using JutulDarcy.JutulDarcyRun: run_cli
+using JutulDarcyRun: run_cli
 
 function (@main)(args)
     return run_cli(args, "jdrun-mpi", :mpi)

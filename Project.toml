@@ -4,10 +4,6 @@ version = "0.4.2"
 authors = ["Olav Møyner <olav.moyner@gmail.com>"]
 
 [deps]
-ArgParse = "c7e460c6-2fb9-53a9-8c5b-16f535851c63"
-FileWatching = "7b1f6079-737a-58dc-b8bc-7a2ca5c1b5ee"
-Preferences = "21216c6a-2e73-6563-6e65-726566657250"
-WriteVTK = "64499a7a-5c06-52f2-abe2-ccb03c286192"
 Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
 Artifacts = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
@@ -52,10 +48,6 @@ JutulDarcyMetalExt = "Metal"
 JutulDarcyPartitionedArraysExt = ["PartitionedArrays", "MPI", "HYPRE"]
 
 [compat]
-ArgParse = "1.2"
-FileWatching = "1"
-Preferences = "1"
-WriteVTK = "1"
 Adapt = "4"
 AMGX = "0.2"
 AMDGPU = "2.10"
@@ -89,7 +81,6 @@ TimerOutputs = "0.5.19,1.0"
 julia = "1.10"
 
 [extras]
-TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 AMGX = "c963dde9-0319-47f5-bf0c-b07d3c80ffa6"
 CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
 HYPRE = "b5ffcf37-a2bd-41ab-a3da-4bd9bc8ad771"
@@ -100,4 +91,4 @@ TestItemRunner = "f8b46487-2199-4994-9208-9a1283c18c0a"
 TestItems = "1c621080-faea-4a02-84b6-bbd5e436b8fe"
 
 [targets]
-test = ["Test", "TOML", "CUDA", "TestItemRunner", "TestItems", "HYPRE", "MPI", "PartitionedArrays"]
+test = ["Test", "CUDA", "TestItemRunner", "TestItems", "HYPRE", "MPI", "PartitionedArrays"]

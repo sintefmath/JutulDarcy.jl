@@ -1,8 +1,9 @@
 using Test, JutulDarcy, Jutul
-using JutulDarcy: JutulDarcyRun
+using JutulDarcy: PrecompileWorkloads
 
 @testset "Precompile selections" begin
-    app = JutulDarcyRun
+    app = PrecompileWorkloads
+    @test !isdefined(JutulDarcy, :JutulDarcyRun)
     @test_throws ArgumentError set_precompile(models = [:unknown])
     @test_throws ArgumentError set_precompile(eos = :unsupported)
     @test_throws ArgumentError set_precompile(files = [(@__FILE__) * ".missing"])
@@ -39,7 +40,7 @@ using JutulDarcy: JutulDarcyRun
 end
 
 @testset "File-only precompilation" begin
-    app = JutulDarcyRun
+    app = PrecompileWorkloads
     mktempdir() do dir
         deck = joinpath(@__DIR__, "data", "OLYMPUS_SMALL.DATA")
         script = joinpath(dir, "model.jl")
@@ -77,19 +78,94 @@ end
         end
         @test_throws ArgumentError app.precompile_file_path(joinpath(dir, "missing.DATA"))
         seen = Int[]
-        function record(case, folder, name, args)
+        function record(case, folder, mode)
             @test length(case.dt) == 1
             @test isdir(folder)
             push!(seen, length(case.state0[:Reservoir][:Pressure]))
         end
-        app.precompile_simulations(:ka, "jdrun-ka"; models = [], files = [script, deck],
+        app.precompile_simulations(:ka; models = [], files = [script, deck],
             normalize_model = true, run_case = record)
         @test seen == [3, 4]
         @test_throws ArgumentError app.load_precompile_file(missing_case)
-        @test_throws ArgumentError app.precompile_simulations(:default, "jdrun";
+        @test_throws ArgumentError app.precompile_simulations(:default;
             strict = true, models = [], files = [missing_case], run_case = record)
         @test_logs (:warn, "JutulDarcy precompilation failed") app.precompile_simulations(
-            :default, "jdrun"; strict = false, models = [], files = [missing_case, script], run_case = record)
+            :default; strict = false, models = [], files = [missing_case, script], run_case = record)
         @test seen == [3, 4, 3]
     end
+end
+
+@testset "Precompile settings" begin
+    @test_throws ArgumentError set_precompile(mode = :bad)
+    @test_throws ArgumentError set_precompile(components = 0)
+    @test_throws ArgumentError set_precompile(components = true)
+end
+
+@testset "Optional model normalization" begin
+    app = JutulDarcy.PrecompileWorkloads
+    plain = app.precompile_case(:immiscible_2ph, false)
+    case = JutulDarcy.setup_mini_wellcase(:immiscible_2ph; nstep = 1,
+        normalize_model = true, extra_outputs = true)
+    reservoir = JutulDarcy.reservoir_model(case)
+    @test !haskey(JutulDarcy.reservoir_model(plain).secondary_variables, :CapillaryPressure)
+    @test :CapillaryPressure in reservoir.output_variables
+    @test !haskey(case.parameters[:Reservoir], :FluidVolume)
+    @test case.parameters[:Reservoir][:StaticFluidVolume] == plain.parameters[:Reservoir][:FluidVolume]
+    @test all(iszero, reservoir.secondary_variables[:FluidVolume].expansion)
+    volume = 1.25 .* plain.parameters[:Reservoir][:FluidVolume]
+    overrides = Dict(:Reservoir => Dict(:FluidVolume => volume))
+    custom = JutulDarcy.setup_mini_wellcase(:immiscible_2ph; nstep = 1,
+        normalize_model = true, parameters = overrides)
+    @test custom.parameters[:Reservoir][:StaticFluidVolume] == volume
+    @test haskey(overrides[:Reservoir], :FluidVolume)
+    pc = reservoir.secondary_variables[:CapillaryPressure]
+    @test only(only(pc.pc))(0.4) == 0.0
+    single = app.precompile_case(:single_phase, false; normalize_model = true)
+    @test !haskey(JutulDarcy.reservoir_model(single).secondary_variables, :CapillaryPressure)
+    # A supplied curve must win even when normalization is requested.
+    path = joinpath(@__DIR__, "data", "OLYMPUS_SMALL.DATA")
+    data = JutulDarcy.GeoEnergyIO.parse_data_file(path; silent = true)
+    for table in data["PROPS"]["SWOF"]
+        table[:, 4] .= [2e4, 1e4, 0.0]
+    end
+    supplied = setup_case_from_data_file(data; normalize_model = true, verbose = false)
+    vars = JutulDarcy.reservoir_model(supplied).secondary_variables
+    curve = vars[:CapillaryPressure]
+    @test first(only(curve.pc))(0.35) ≈ -1e4
+    JutulDarcy.normalize_reservoir_variables!(supplied.model)
+    @test vars[:CapillaryPressure] === curve
+
+    for normalized in (false, true)
+        deck = app.precompile_case(:deck_olympus, false; normalize_model = normalized)
+        vars = JutulDarcy.reservoir_model(deck).secondary_variables
+        @test haskey(vars, :CapillaryPressure) == normalized
+        @test !all(iszero, vars[:FluidVolume].expansion)
+    end
+end
+
+@testset "Simulator construction ($mode)" for mode in (:default, :ka)
+    app = JutulDarcy.PrecompileWorkloads
+    function check_simulator(case)
+        sim, config = setup_reservoir_simulator(case; mode, info_level = -1)
+        @test !isnothing(config[:linear_solver])
+        @test length(sim.storage.state[:Reservoir][:Pressure]) == length(case.state0[:Reservoir][:Pressure])
+    end
+    for (physics, thermal) in app.PRECOMPILE_CASES
+        # Keep CI on small, local fixtures.
+        physics in (:deck_spe1, :deck_spe9) && continue
+        @testset "$physics thermal=$thermal" begin
+            check_simulator(app.precompile_case(physics, thermal; normalize_model = true))
+        end
+    end
+    for nc in 2:3
+        check_simulator(app.precompile_compositional_case(nc))
+    end
+end
+
+@testset "AFI warmup input" begin
+    path = JutulDarcy.GeoEnergyIO.test_input_file_path("OLYMPUS_25_AFI_RESQML", "OLYMPUS_25.afi")
+    case = JutulDarcy.PrecompileWorkloads.load_precompile_file(path; normalize_model = true)
+    @test only(case.dt) > 0
+    @test !isempty(case.state0[:Reservoir][:Pressure])
+    @test haskey(JutulDarcy.reservoir_model(case).secondary_variables, :CapillaryPressure)
 end

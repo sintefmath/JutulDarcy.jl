@@ -1,35 +1,3 @@
-function load_case(path, extension; verbose, split_wells, include_tracers = true, normalize_model = false)
-    if extension == ".data"
-        case = setup_case_from_data_file(path; verbose, split_wells, include_tracers, normalize_model, parse_arg = (; verbose))
-    elseif extension == ".afi"
-        case = setup_case_from_afi(path; verbose, split_wells, normalize_model)
-    else
-        return with_script_case(identity, path)
-    end
-    case isa JutulCase || throw(ArgumentError("$path must define case as a JutulCase, got $(typeof(case))"))
-    return case
-end
-
-# Use an unbound parent at runtime so ordinary module defaults (including
-# relative include) work without leaving the script attached to Main.
-function with_script_case(f, path, scope = Core.eval(Module(), :(module JutulDarcyCase end)))
-    Base.include(scope, path)
-    return Base.invokelatest() do
-        isdefined(scope, :case) || throw(ArgumentError("$path must define a top-level variable named case"))
-        case = scope.case
-        case isa JutulCase || throw(ArgumentError("$path must define case as a JutulCase, got $(typeof(case))"))
-        return f(case)
-    end
-end
-
-function limit_case(case::JutulCase, limit)
-    isempty(case.dt) && throw(ArgumentError("The case has no report steps"))
-    if !isnothing(limit) && limit < length(case.dt)
-        case = case[1:limit]
-    end
-    return case
-end
-
 function check_solver_layout(case, mode, args)
     reservoir = JutulDarcy.reservoir_model(case)
     is_cell_major(matrix_layout(reservoir.context)) && return nothing

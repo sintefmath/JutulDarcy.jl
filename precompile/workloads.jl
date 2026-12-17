@@ -1,9 +1,47 @@
-using JutulDarcy: get_1d_reservoir, setup_well, setup_reservoir_model,
+module PrecompileWorkloads
+
+import Jutul
+import ..JutulDarcy
+using Jutul: JutulCase, ParallelCSRContext
+using ..JutulDarcy: setup_case_from_afi, setup_case_from_data_file, simulate_reservoir
+using ..JutulDarcy: get_1d_reservoir, setup_well, setup_reservoir_model,
     setup_reservoir_state, setup_reservoir_forces, MultiPhaseCompositionalSystemLV,
     AqueousPhase, LiquidPhase, VaporPhase, InjectorControl, ProducerControl, TotalRateTarget,
     BottomHolePressureTarget
-using JutulDarcy.MultiComponentFlash: GenericCubicEOS, MolecularProperty, MultiComponentMixture,
+using ..JutulDarcy.MultiComponentFlash: GenericCubicEOS, MolecularProperty, MultiComponentMixture,
     SoreideWhitson, PengRobinson, PengRobinsonCorrected, SoaveRedlichKwong, RedlichKwong, ZudkevitchJoffe, KValuesEOS
+
+function load_case(path, extension; verbose, split_wells, include_tracers = true, normalize_model = false)
+    if extension == ".data"
+        case = setup_case_from_data_file(path; verbose, split_wells, include_tracers, normalize_model, parse_arg = (; verbose))
+    elseif extension == ".afi"
+        case = setup_case_from_afi(path; verbose, split_wells, normalize_model)
+    else
+        return with_script_case(identity, path)
+    end
+    case isa JutulCase || throw(ArgumentError("$path must define case as a JutulCase, got $(typeof(case))"))
+    return case
+end
+
+# Use an unbound parent at runtime so ordinary module defaults (including
+# relative include) work without leaving the script attached to Main.
+function with_script_case(f, path, scope = Core.eval(Module(), :(module JutulDarcyCase end)))
+    Base.include(scope, path)
+    return Base.invokelatest() do
+        isdefined(scope, :case) || throw(ArgumentError("$path must define a top-level variable named case"))
+        case = scope.case
+        case isa JutulCase || throw(ArgumentError("$path must define case as a JutulCase, got $(typeof(case))"))
+        return f(case)
+    end
+end
+
+function limit_case(case::JutulCase, limit)
+    isempty(case.dt) && throw(ArgumentError("The case has no report steps"))
+    if !isnothing(limit) && limit < length(case.dt)
+        case = case[1:limit]
+    end
+    return case
+end
 
 const MODEL_GROUPS = (
     single_phase = ((:single_phase, false),),
@@ -223,7 +261,7 @@ function precompile_smoothers(::Val{N}, mode) where N
     return nothing
 end
 
-function precompile_simulations(mode, command; strict = true, full = false, components = 1:3,
+function precompile_simulations(mode; strict = true, full = false, components = 1:3,
         models = :auto, eos = :auto, files = String[], owner = nothing, normalize_model = false, run_case = nothing)
     plan = precompile_plan(; full, components, models, eos)
     split_wells = mode == :mpi
@@ -243,12 +281,13 @@ function precompile_simulations(mode, command; strict = true, full = false, comp
         end
     end
     mktempdir() do dir
-        args = parse_commandline(["case.jl", "--info-level", "-1", "--number-of-steps", "1"], command, mode)
         function simulate(case)
             if isnothing(run_case)
-                run_simulation(case, dir, "case", mode, args)
+                gpu = mode in (:ka_cuda, :ka_amd)
+                simulate_reservoir(case; mode, info_level = -1, error_on_incomplete = true,
+                    single_precision_linear_solver = gpu, output_path = mktempdir(dir))
             else
-                run_case(case, dir, "case", args)
+                run_case(case, dir, mode)
             end
         end
         for (physics, thermal) in plan.cases
@@ -279,4 +318,6 @@ function precompile_simulations(mode, command; strict = true, full = false, comp
         end
     end
     return nothing
+end
+
 end

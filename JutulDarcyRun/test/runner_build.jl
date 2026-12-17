@@ -1,12 +1,14 @@
 using JutulDarcy
 using Test, TOML
 
-include("../JutulDarcyRun/executables/stage.jl")
+include("../executables/stage.jl")
 
 @testset "Standalone simulator build inputs" begin
     mktempdir() do root
         source = pkgdir(JutulDarcy)
         cp(joinpath(source, "Project.toml"), joinpath(root, "Project.toml"))
+        mkpath(joinpath(root, "JutulDarcyRun"))
+        cp(joinpath(source, "JutulDarcyRun", "Project.toml"), joinpath(root, "JutulDarcyRun", "Project.toml"))
         for (src, dest) in zip(JutulDarcy.launcher_projects(source), JutulDarcy.launcher_projects(root))
             mkpath(dirname(dest))
             cp(src, dest)
@@ -33,17 +35,17 @@ include("../JutulDarcyRun/executables/stage.jl")
                 @test only(keys(staged["apps"])) == "jdrun-$variant"
                 @test samefile(staged["sources"]["JutulDarcy"]["path"], root)
                 @test haskey(staged["deps"], "Jutul")
-                @test !haskey(staged["deps"], "JutulDarcyRun")
+                @test samefile(staged["sources"]["JutulDarcyRun"]["path"], joinpath(root, "JutulDarcyRun"))
                 entrypoint = joinpath(package, "src", staged["name"] * ".jl")
-                @test occursin("JutulDarcy.JutulDarcyRun", read(entrypoint, String))
-                warmup = write_warmup(stage, 1, staged["name"], joinpath(@__DIR__, "data", "OLYMPUS_SMALL.DATA"))
+                @test occursin("using JutulDarcyRun", read(entrypoint, String))
+                warmup = write_warmup(stage, 1, staged["name"], joinpath(source, "test", "data", "OLYMPUS_SMALL.DATA"))
                 @test occursin(staged["name"] * ".main", read(warmup, String))
                 staged_prefs = TOML.parsefile(joinpath(package, "LocalPreferences.toml"))["JutulDarcy"]
                 @test pop!(staged_prefs, "precompile_workload") == false
                 @test staged_prefs == prefs
                 warmup = write_preference_warmup(stage, staged["name"])
                 for name in ("JutulDarcy", "ext")
-                    @test occursin("$name.precompile_workloads(; strict = true)", read(warmup, String))
+                    @test occursin("$name.precompile_workloads(; strict = true, run_case = JutulDarcyRun.warmup_case)", read(warmup, String))
                 end
             end
         end

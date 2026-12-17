@@ -208,5 +208,27 @@ module JutulDarcyPartitionedArraysExt
         return (cpr, preconditioners)
     end
 
-    include("runner.jl")
+    function can_run_mpi_precompile()
+        MPI.Finalized() && return false
+        MPI.Initialized() && return MPI.Comm_size(MPI.COMM_WORLD) == 1
+        # An uninitialized compiler worker can inherit a rank's launcher environment.
+        return !any(key -> haskey(ENV, key), (
+            "OMPI_COMM_WORLD_RANK", "PMI_RANK", "PMIX_RANK", "MPI_LOCALRANKID",
+            "MV2_COMM_WORLD_RANK", "SLURM_PROCID",
+        ))
+    end
+
+    function precompile_workloads(; strict = false, owner = nothing, run_case = nothing)
+        JutulDarcy.PRECOMPILE_MPI || return nothing
+        can_run_mpi_precompile() || return nothing
+        MPI.Init()
+        comm = MPI.COMM_WORLD
+        MPI.Comm_size(comm) == 1 || return nothing
+        return JutulDarcy.precompile_runner(:mpi; strict, owner, run_case)
+    end
+
+    using PrecompileTools: @compile_workload
+    @compile_workload begin
+        precompile_workloads(; owner = @__MODULE__)
+    end
 end

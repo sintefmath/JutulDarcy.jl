@@ -25,13 +25,13 @@ end
 function write_preference_warmup(stage, package_name)
     path = joinpath(stage, "warmup-preferences.jl")
     open(path, "w") do io
-        println(io, "import JutulDarcy")
+        println(io, "import JutulDarcy, JutulDarcyRun")
         println(io, "import ", package_name)
         print(io, """
-            JutulDarcy.precompile_workloads(; strict = true)
+            JutulDarcy.precompile_workloads(; strict = true, run_case = JutulDarcyRun.warmup_case)
             for name in (:JutulDarcyCUDAExt, :JutulDarcyAMDGPUExt, :JutulDarcyPartitionedArraysExt)
                 ext = Base.get_extension(JutulDarcy, name)
-                isnothing(ext) || ext.precompile_workloads(; strict = true)
+                isnothing(ext) || ext.precompile_workloads(; strict = true, run_case = JutulDarcyRun.warmup_case)
             end
             """)
     end

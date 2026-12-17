@@ -1,5 +1,5 @@
-import Preferences
-using Preferences: @load_preference
+# Use the same preference implementation as the existing workload macros.
+using PrecompileTools.Preferences: Preferences, @load_preference
 
 const PRECOMPILE_MODE = Symbol(@load_preference("precompile_mode", "default"))
 const PRECOMPILE_MPI = @load_preference("precompile_mpi", false)
@@ -19,9 +19,9 @@ function precompile_selection(value, choices, name)
 end
 
 const PRECOMPILE_MODELS = precompile_selection(@load_preference("precompile_models", "auto"),
-    JutulDarcyRun.MODEL_NAMES, "model")
+    PrecompileWorkloads.MODEL_NAMES, "model")
 const PRECOMPILE_EOS = precompile_selection(@load_preference("precompile_eos", "auto"),
-    JutulDarcyRun.EOS_NAMES, "EOS")
+    PrecompileWorkloads.EOS_NAMES, "EOS")
 const PRECOMPILE_FILES = String.(@load_preference("precompile_files", String[]))
 
 function launcher_projects(root)
@@ -31,7 +31,7 @@ end
 
 function set_runner_preferences(project, settings; root = pkgdir(JutulDarcy), launchers = nothing)
     targets = [project]
-    bundled = [joinpath(root, "Project.toml"); launcher_projects(root)]
+    bundled = [joinpath(root, "Project.toml"); joinpath(root, "JutulDarcyRun", "Project.toml"); launcher_projects(root)]
     if something(launchers, project in bundled)
         # Each launcher has a separate active environment. Only copy the requested
         # keys, leaving preferences for unrelated packages and projects alone.
@@ -62,7 +62,7 @@ Omitted settings are unchanged. Restart Julia after changing preferences.
   Immiscible water is additional. Fixed cases and files keep their own sizes.
 - `full=true` adds storage, thermal, tracer, additional deck and smoother
   workloads. The default is a smaller set of flow and deck cases.
-- `models` selects families from `JutulDarcyRun.MODEL_NAMES`. Use `[]` for files only.
+- `models` selects families from `JutulDarcy.PrecompileWorkloads.MODEL_NAMES`. Use `[]` for files only.
 - `eos` selects any of `:pr`, `:prcorr`, `:srk`, `:rk`, `:zj` and `:kvalue`.
   Set either selection to `:auto` to follow `full`.
 - `files` lists DATA, AFI or trusted Julia scripts defining `case`. Warmups run
@@ -84,17 +84,17 @@ function set_precompile(; mode = nothing, gpu::Union{Nothing,Bool} = nothing,
         push!(settings, "precompile_mode" => string(mode))
     end
     if !isnothing(components)
-        push!(settings, "precompile_components" => JutulDarcyRun.component_counts(components))
+        push!(settings, "precompile_components" => PrecompileWorkloads.component_counts(components))
     end
-    for (name, value, choices) in (("models", models, JutulDarcyRun.MODEL_NAMES),
-                                    ("eos", eos, JutulDarcyRun.EOS_NAMES))
+    for (name, value, choices) in (("models", models, PrecompileWorkloads.MODEL_NAMES),
+                                    ("eos", eos, PrecompileWorkloads.EOS_NAMES))
         isnothing(value) && continue
         selected = precompile_selection(value, choices, name)
         push!(settings, "precompile_$name" => (selected === :auto ? "auto" : String.(selected)))
     end
     if !isnothing(files)
         paths = files isa AbstractString ? (files,) : files
-        push!(settings, "precompile_files" => unique(String[JutulDarcyRun.precompile_file_path(p) for p in paths]))
+        push!(settings, "precompile_files" => unique(String[PrecompileWorkloads.precompile_file_path(p) for p in paths]))
     end
     isnothing(mpi) || push!(settings, "precompile_mpi" => mpi)
     isnothing(gpu) || push!(settings, "precompile_gpu" => gpu)
@@ -108,16 +108,16 @@ function set_precompile(; mode = nothing, gpu::Union{Nothing,Bool} = nothing,
 end
 
 function precompile_runner(mode; owner = nothing, run_case = nothing, strict = false)
-    JutulDarcyRun.precompile_simulations(mode, "jdrun"; strict, run_case, owner,
+    PrecompileWorkloads.precompile_simulations(mode; strict, run_case, owner,
         models = PRECOMPILE_MODELS, eos = PRECOMPILE_EOS, files = PRECOMPILE_FILES,
         components = PRECOMPILE_COMPONENTS, full = PRECOMPILE_FULL,
         normalize_model = PRECOMPILE_NORMALIZED)
 end
 
-function precompile_workloads(; strict = false, owner = nothing)
+function precompile_workloads(; strict = false, owner = nothing, run_case = nothing)
     for mode in (:default, :ka)
         if PRECOMPILE_MODE in (mode, :both)
-            precompile_runner(mode; strict, owner)
+            precompile_runner(mode; strict, owner, run_case)
         end
     end
 end

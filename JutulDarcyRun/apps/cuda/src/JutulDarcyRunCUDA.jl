@@ -1,7 +1,7 @@
 module JutulDarcyRunCUDA
 
 import JutulDarcy
-using JutulDarcy.JutulDarcyRun: run_cli
+using JutulDarcyRun: run_cli
 import CUDA
 
 device_available() = CUDA.functional() && CUDA.has_cuda_gpu()

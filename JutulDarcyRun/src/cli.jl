@@ -203,7 +203,7 @@ function run_cli(argv, command, mode; check_device = nothing)
     run_case = mode == :mpi ? run_mpi_case : run_serial_case
     args = parse_commandline(argv, command, mode)
     try
-        if mode == :mpi && isnothing(Base.get_extension(JutulDarcy, :JutulDarcyPartitionedArraysExt))
+        if mode == :mpi && isnothing(Base.get_extension(JutulDarcyRun, :JutulDarcyRunMPIExt))
             throw(ArgumentError("Load MPI, PartitionedArrays and HYPRE before using MPI mode."))
         end
         path = abspath(args[:filename])

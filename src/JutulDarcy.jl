@@ -261,7 +261,7 @@ module JutulDarcy
     # CSP11 benchmark cases
     include("CSP11/CSP11.jl")
 
-    include("JutulDarcyRun/JutulDarcyRun.jl")
+    include("../precompile/workloads.jl")
     include("precompile.jl")
     export set_precompile
 end # module

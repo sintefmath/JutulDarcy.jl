@@ -1,12 +1,6 @@
 using JutulDarcy, TestItems, Test, TestItemRunner
 
-@testitem "CPU runner end to end" tags = [:ci_backends, :backends, :runner] begin
-    include("runner_cpu.jl")
-end
-
-@testitem "Runner and simulator construction" tags = [:ci_backends, :backends, :input] begin
-    include("runner.jl")
-    include("runner_build.jl")
+@testitem "Precompilation and simulator construction" tags = [:ci_backends, :backends, :input] begin
     include("runner_precompile.jl")
 end
 

@@ -1,7 +1,7 @@
 module JutulDarcyRunAMDGPU
 
 import JutulDarcy
-using JutulDarcy.JutulDarcyRun: run_cli
+using JutulDarcyRun: run_cli
 import AMDGPU
 
 device_available() = AMDGPU.functional() && AMDGPU.has_rocm_gpu()

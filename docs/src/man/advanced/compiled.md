@@ -6,7 +6,10 @@
 | A Julia app | Run a case from the command line with a fixed backend | Julia and the app environment |
 | A standalone executable | Distribute a simulator to another machine | The complete platform-specific bundle |
 
-All three use JutulDarcy. A warmup exercises a particular model, solver and backend.
+The CLI and standalone builds live in the separate `JutulDarcyRun/` package.
+Using JutulDarcy by itself needs no launcher setup. Package warmups call
+`simulate_reservoir` directly. Executable builds use the same model selections
+and also exercise the runner's solver options and output writers.
 Julia may still compile code when a simulation uses a different combination.
 
 ## Package precompilation
@@ -14,7 +17,7 @@ Julia may still compile code when a simulation uses a different combination.
 Use [`set_precompile`](@ref) in the project where you run simulations. Restart
 Julia and load JutulDarcy again to rebuild the cache with the selected workloads.
 Omitted settings keep their previous values. When the active project is the
-JutulDarcy checkout or one of its apps, changes also apply to the other apps
+JutulDarcy checkout, JutulDarcyRun or one of its apps, changes also apply to the other apps
 and future standalone builds. Use `launchers=false` to update only the active project.
 
 ```julia
