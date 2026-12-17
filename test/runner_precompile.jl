@@ -4,6 +4,7 @@ using JutulDarcy: PrecompileWorkloads
 @testset "Precompile selections" begin
     app = PrecompileWorkloads
     @test !isdefined(JutulDarcy, :JutulDarcyRun)
+    @test_throws TypeError set_precompile(gui = :on)
     @test_throws ArgumentError set_precompile(models = [:unknown])
     @test_throws ArgumentError set_precompile(eos = :unsupported)
     @test_throws ArgumentError set_precompile(files = [(@__FILE__) * ".missing"])

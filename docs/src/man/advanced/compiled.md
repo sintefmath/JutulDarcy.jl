@@ -77,6 +77,15 @@ Omitted options keep their values. Use `files=[]` to drop a previous deck.
 For a shared installation, `full=true` with `models=:auto, eos=:auto` covers
 all families and equations of state. Each combination adds compilation time.
 
+### Interactive plots
+
+If you often inspect results in Julia, run `set_precompile(gui=true)`.
+Restart Julia and load JutulDarcy and your usual Makie backend. The Makie
+extension uses a small two-step simulation to precompile `plot_reservoir`,
+`plot_summary`, `plot_well_results` and `plot_reservoir_measurables` without
+opening a window. This increases build time and cache size, so leave it off
+for batch runs. It defaults to `false` and is independent of `mode` and `full`.
+
 ### Built-in models
 
 | `models` | Cases |
@@ -114,7 +123,7 @@ It adds zero compressibility and zero capillary pressure only where missing.
 Run this and restart Julia.
 
 ```julia
-set_precompile(mode = :default, gpu = false, mpi = false, full = false,
+set_precompile(mode = :default, gpu = false, mpi = false, gui = false, full = false,
     models = :auto, eos = :auto, components = 1:3, files = [], normalize_model = false)
 ```
 

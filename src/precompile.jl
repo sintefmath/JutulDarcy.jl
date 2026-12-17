@@ -3,6 +3,7 @@ using PrecompileTools.Preferences: Preferences, @load_preference
 
 const PRECOMPILE_MODE = Symbol(@load_preference("precompile_mode", "default"))
 const PRECOMPILE_MPI = @load_preference("precompile_mpi", false)
+const PRECOMPILE_GUI = @load_preference("precompile_gui", false)
 const PRECOMPILE_GPU = @load_preference("precompile_gpu", false)
 const PRECOMPILE_COMPONENTS = @load_preference("precompile_components", 1:3)
 const PRECOMPILE_FULL = @load_preference("precompile_full", false)
@@ -44,7 +45,7 @@ function set_runner_preferences(project, settings; root = pkgdir(JutulDarcy), la
 end
 
 """
-    set_precompile(; mode, gpu, mpi, models, eos, components, full, files, normalize_model, launchers)
+    set_precompile(; mode, gpu, mpi, gui, models, eos, components, full, files, normalize_model, launchers)
 
 Choose which simulations Julia runs when precompiling JutulDarcy.
 For example, `set_precompile(files = ["field.DATA"])` adds the first report
@@ -56,6 +57,8 @@ their previous values.
   Choose the solver for each actual simulation separately.
 - `gpu=true` adds CUDA or AMDGPU workloads on a working device. `mpi=true`
   adds a single-rank MPI run. Each requires its extension to load.
+- `gui=true` precompiles the reservoir, summary, well and field viewers when
+  Makie loads. It defaults to false and works independently of `mode`.
 - `models` and `eos` accept a symbol or list. With `:auto`, `full=false` selects
   a small set of examples and `full=true` selects all available choices.
 - `components` selects EOS component counts and smoother block sizes.
@@ -69,7 +72,8 @@ their previous values.
   This is automatic in those projects. Use `false` for the active project only.
 """
 function set_precompile(; mode = nothing, gpu::Union{Nothing,Bool} = nothing,
-        mpi::Union{Nothing,Bool} = nothing, components = nothing,
+        mpi::Union{Nothing,Bool} = nothing, gui::Union{Nothing,Bool} = nothing,
+        components = nothing,
         models = nothing, eos = nothing, files = nothing, launchers::Union{Nothing,Bool} = nothing,
         full::Union{Nothing,Bool} = nothing,
         normalize_model::Union{Nothing,Bool} = nothing)
@@ -93,6 +97,7 @@ function set_precompile(; mode = nothing, gpu::Union{Nothing,Bool} = nothing,
         push!(settings, "precompile_files" => unique(String[PrecompileWorkloads.precompile_file_path(p) for p in paths]))
     end
     isnothing(mpi) || push!(settings, "precompile_mpi" => mpi)
+    isnothing(gui) || push!(settings, "precompile_gui" => gui)
     isnothing(gpu) || push!(settings, "precompile_gpu" => gpu)
     isnothing(full) || push!(settings, "precompile_full" => full)
     isnothing(normalize_model) || push!(settings, "precompile_normalized" => normalize_model)

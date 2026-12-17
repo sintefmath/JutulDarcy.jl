@@ -15,7 +15,7 @@ include("../executables/stage.jl")
             cp(joinpath(dirname(src), "src"), joinpath(dirname(dest), "src"))
         end
         project = joinpath(root, "Project.toml")
-        settings = ["precompile_mode" => "ka", "precompile_gpu" => true,
+        settings = ["precompile_mode" => "ka", "precompile_gpu" => true, "precompile_gui" => true,
             "precompile_components" => [2, 5], "precompile_models" => ["geothermal"],
             "precompile_files" => ["case.jl"]]
         JutulDarcy.set_runner_preferences(project, settings; root)
