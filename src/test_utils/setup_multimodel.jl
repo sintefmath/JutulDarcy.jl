@@ -286,27 +286,3 @@ function setup_mini_wellcase(::Val{:geothermal};
     forces = setup_reservoir_forces(model, control = controls)
     return JutulCase(model, dt, forces, state0 = state0, parameters = parameters)
 end
-
-function precompile_darcy_multimodels(targets = missing; kwarg...)
-    if ismissing(targets)
-        targets = []
-        # Block backend, CSC (CPR)
-        # push!(targets, (true, :csc))
-        # Scalar blackend, CSC (direct solver)
-        # push!(targets, (false, :csc))
-        # Block backend, CSR (CPR)
-        push!(targets, (true, :csr))
-    end
-    wellcases = [:bo_spe1, :immiscible_2ph, :compositional_2ph_3c]
-    for (block_backend, backend) in targets
-        for w in wellcases
-            simulate_mini_wellcase(Val(w); block_backend = block_backend, backend = backend, kwarg...)
-        end
-    end
-    try
-        simulate_mini_wellcase(Val(:immiscible_2ph); output_path = tempdir()) 
-    catch
-        # Don't do anything, cannot write to folder?
-    end
-    return true
-end

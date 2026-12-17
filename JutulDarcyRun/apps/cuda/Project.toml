@@ -1,0 +1,18 @@
+name = "JutulDarcyRunCUDA"
+uuid = "b524b21c-dea1-446c-b90a-46a7bc203676"
+version = "0.1.0"
+
+[deps]
+CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
+JutulDarcy = "82210473-ab04-4dce-b31b-11573c4f8e0a"
+
+[sources]
+JutulDarcy = {path = "../../.."}
+
+[compat]
+CUDA = "6.5"
+JutulDarcy = "0.4.2"
+julia = "1.12"
+
+[apps.jdrun-cuda]
+julia_flags = ["-O3", "--threads=8"]

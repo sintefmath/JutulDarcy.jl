@@ -14,6 +14,8 @@ format](https://energistics.org/resqml-data-standards). GSG files are not
 currently supported.
 
 # Keyword arguments
+- `normalize_model = false` optionally adds a zero-compressibility law for constant
+  fluid volume and zero capillary pressure for multiphase flow when absent.
 - `step_limit`: An optional limit on the number of simulation steps to set up.
 - `step_override`: An optional vector of time points (in seconds) to override the
   simulation steps defined in the AFI file. If provided, the simulation will use

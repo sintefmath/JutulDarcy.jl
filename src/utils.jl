@@ -393,6 +393,9 @@ reservoir and that facility.
 
 ## Basic model setup
 
+- `normalize_model = false` optionally adds a zero-compressibility law for constant
+  fluid volume and zero capillary pressure for multiphase flow when absent.
+
 - `wells=[]`: Vector of wells (e.g. from [`setup_well`](@ref)) that are to be
   used in the model. Each well must have a unique name.
 - `facility_system=nothing`: System for the well controllers and surface
@@ -514,6 +517,7 @@ low values can lead to slow convergence.
 
 """
 function setup_reservoir_model(reservoir::DataDomain, system::JutulSystem;
+        normalize_model::Bool = false,
         wells = [],
         tracers = [],
         secondary_scheme = :fused,
@@ -641,6 +645,13 @@ function setup_reservoir_model(reservoir::DataDomain, system::JutulSystem;
         warm_newton = warm_newton
     )
 
+    if normalize_model
+        parameters = copy(parameters)
+        if haskey(parameters, :Reservoir)
+            parameters[:Reservoir] = copy(parameters[:Reservoir])
+        end
+        normalize_reservoir_variables!(rmodel; parameters = get(parameters, :Reservoir, nothing))
+    end
     if extra_outputs isa Bool
         if extra_outputs
             for k in keys(rmodel.secondary_variables)
@@ -800,6 +811,7 @@ function setup_reservoir_model(reservoir::Union{DataDomain, Missing, Nothing}, m
         wells = [],
         extra_out = false,
         thermal = model_is_thermal(model_template),
+        normalize_model::Bool = false,
         reservoir_only = missing,
         parameters = missing,
         kwarg...
@@ -869,6 +881,7 @@ function setup_reservoir_model(reservoir::Union{DataDomain, Missing, Nothing}, m
     # Copy over variables and parameters from the template model
     rmodel = reservoir_model(model)
     transfer_variables_and_parameters!(rmodel, rmodel_template)
+    normalize_model && normalize_reservoir_variables!(model)
 
     if length(wells) > 0
         # Rule:
@@ -911,7 +924,8 @@ function setup_reservoir_model(reservoir::Union{DataDomain, Missing, Nothing}, m
         prm = setup_parameters(model)
         if !ismissing(parameters)
             for (k, v) in parameters[:Reservoir]
-                prm[:Reservoir][k] = deepcopy(v)
+                key = normalize_model && k == :FluidVolume ? :StaticFluidVolume : k
+                prm[:Reservoir][key] = deepcopy(v)
             end
         end
         retval = (model, prm)
@@ -3617,6 +3631,23 @@ function transfer_variables_and_parameters!(new_model,
     return new_model
 end
 
+function normalize_reservoir_variables!(model; parameters = nothing)
+    reservoir = reservoir_model(model)
+    if haskey(reservoir.parameters, :FluidVolume)
+        set_rock_compressibility!(reservoir; compressibility = 0.0)
+        if !isnothing(parameters) && haskey(parameters, :FluidVolume)
+            parameters[:StaticFluidVolume] = pop!(parameters, :FluidVolume)
+        end
+    end
+    nph = number_of_phases(reservoir.system)
+    if nph > 1 && isnothing(Jutul.get_variable(reservoir, :CapillaryPressure; throw = false))
+        regions = reservoir_regions(reservoir, :satnum)
+        pc = SimpleCapillaryPressure(ntuple(_ -> nothing, nph - 1); regions)
+        Jutul.set_secondary_variables!(reservoir; CapillaryPressure = pc)
+    end
+    return model
+end
+
 function set_rock_compressibility!(model::MultiModel; kwarg...)
     set_rock_compressibility!(reservoir_model(model); kwarg...)
     return model
@@ -3625,7 +3656,7 @@ end
 function set_rock_compressibility!(model; reference_pressure = 1*si_unit(:atm), compressibility = 1e-10)
     pv = LinearlyCompressiblePoreVolume(reference_pressure = reference_pressure, expansion = compressibility)
     param = Jutul.get_parameters(model)
-    if !haskey(param, :StaticPoreVolume)
+    if haskey(param, :FluidVolume)
         static = param[:FluidVolume]
         delete!(param, :FluidVolume)
         param[:StaticFluidVolume] = static

@@ -1,7 +1,9 @@
 module StandardOutput
 
+import Jutul
+using DelimitedFiles: writedlm
 using Dates: DateTime
-using Jutul: JutulCase, UnstructuredMesh, evaluate_all_secondary_variables,
+using Jutul: JutulCase, MultiModel, UnstructuredMesh, evaluate_all_secondary_variables,
     number_of_cells, physical_representation, report_times
 using GeoEnergyIO: BinaryKeyword, KeywordFile, write_egrid, write_restart, write_summary
 using GeoEnergyIO.InputParser: DeckUnitSystem
@@ -9,10 +11,13 @@ using GeoEnergyIO.StandardIO: case_base, convert_array, unit_code
 using GeoEnergyIO.StandardIO.output: fake_grid, grid_dims, restart_block, standard_headers
 using MultiComponentFlash: molar_masses
 using ..JutulDarcy: ReservoirSimResult, AqueousPhase, LiquidPhase, VaporPhase,
-    CompositionalSystem, deck_output_units, get_phases, get_reference_phase_index,
+    CompositionalSystem, deck_output_units, get_model_wells, get_phases, get_reference_phase_index,
     mass_to_mole_fractions, reservoir_domain, reservoir_model, summary_result
 
 export write_standard_output, write_standard_summary, write_standard_restart, write_standard_egrid
+
+include("summary_csv.jl")
+include("restart_wells.jl")
 
 # Eclipse PRESSURE uses oil, gas or water pressure in this order of preference.
 const RESTART_PHASES = (
@@ -92,7 +97,7 @@ end
     write_standard_restart(result, case, path; units=missing, unified=true)
 
 Write UNRST (or separate Xnnnn files) with reservoir solution arrays for each
-completed report step. Include pressure, phase saturations, active black-oil
+output time. Include well names and completion cells when available. Include pressure, phase saturations, active black-oil
 `RS` and `RV`, and temperature when defined. Compositional output includes
 numbered `ZMF`, `XMF` and `YMF` mole fractions in equation-of-state component
 order. Immiscible water is represented separately by `SWAT`. Phase densities,
@@ -126,9 +131,15 @@ function write_standard_restart(result::ReservoirSimResult, case::JutulCase, pat
     masses = system isa CompositionalSystem ? molar_masses(system.equation_of_state) : nothing
     start_date = output_start_date(case)
 
-    states = result.result.states
+    wells = restart_well_records(case, dims, cell_map)
+    if length(result.result.states) == length(result.states)
+        states = result.result.states
+        elapsed = report_times(result.result.reports[eachindex(states)])
+    else
+        states, dt, _ = Jutul.expand_to_ministeps(result.result)
+        elapsed = cumsum(dt)
+    end
     isempty(states) && throw(ArgumentError("Restart output requires at least one completed report step."))
-    elapsed = report_times(result.result.reports[eachindex(states)])
     steps = RestartSteps(length(states)) do i
         stored = states[i][:Reservoir]
         state = complete_output_state(model, stored, parameters, required)
@@ -170,6 +181,10 @@ function write_standard_restart(result::ReservoirSimResult, case::JutulCase, pat
         end
         if !isnothing(masses)
             append_mole_fractions!(solution, state, order, masses)
+        end
+        if !isnothing(wells)
+            first(headers).data[[17, 18, 25, 28, 33]] .= wells.dimensions
+            append!(headers, wells.records)
         end
         return restart_block(headers, solution; report_step = i)
     end

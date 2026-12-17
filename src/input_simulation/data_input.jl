@@ -8,11 +8,11 @@ path of an input file with the .DATA extension.
 Additional arguments are passed onto [`simulate_reservoir`](@ref). Extra inputs
 to the parser can be sent as a `setup_arg` `NamedTuple`.
 """
-function simulate_data_file(data; setup_arg = missing, mode = :default, kwarg...)
+function simulate_data_file(data; setup_arg = missing, mode = :default, normalize_model::Bool = false, kwarg...)
     if ismissing(setup_arg)
         setup_arg = (split_wells = mode == :mpi, )
     end
-    case = setup_case_from_data_file(data; setup_arg...)
+    case = setup_case_from_data_file(data; normalize_model, setup_arg...)
     result = simulate_reservoir(case; mode = mode, kwarg...)
     result.extra[:case] = case
     return result
@@ -96,6 +96,8 @@ is [`setup_case_from_data_file`](@ref).
 - `zcorn_depths = true` selects `ZCORN`-derived cell depths only when
   `reservoir_domain` uses `cpgrid_geometry = false`. This setup uses
   `cpgrid_geometry = true`.
+- `normalize_model = false` optionally adds a zero-compressibility law for constant
+  fluid volume and zero capillary pressure for multiphase flow when absent.
 - `normalize = true` controls the `COMPVD` and `ZMFVD` mole fractions used for
   compositional `EQUIL` initialization. Use `true` or `:sum` to divide each row
   by its sum, `:clampsum` to clamp fractions to `[0, 1]` first, or `false` to use
@@ -122,6 +124,7 @@ function setup_case_from_parsed_data(datafile;
         use_ijk_trans = true,
         verbose = false,
         zcorn_depths = true,
+        normalize_model::Bool = false,
         normalize = true,
         convert_co2store = true,
         repair_zcorn = true,
@@ -356,7 +359,7 @@ function setup_case_from_parsed_data(datafile;
     end
     msg("Complete in $(round(t_forces, sigdigits = 3)) seconds.")
     msg("Setting up initial state.")
-    t_state0 = @elapsed state0 = parse_state0(model, datafile, normalize = normalize, cell_nz = cell_nz)
+    t_state0 = @elapsed state0 = parse_state0(model, datafile; normalize_model, normalize = normalize, cell_nz = cell_nz)
     msg("Complete in $(round(t_state0, sigdigits = 3)) seconds.")
     msg("Setting up parameters.")
     t_prm = @elapsed begin
@@ -851,7 +854,7 @@ function parse_forces(model, datafile, sys, wells, controls, limits, cstep, dt, 
     return forces[cstep]
 end
 
-function parse_state0(model, datafile; normalize = true, cell_nz = 1)
+function parse_state0(model, datafile; normalize_model = false, normalize = true, cell_nz = 1)
     rmodel = reservoir_model(model)
     reservoir = reservoir_domain(rmodel)
     init = Dict{Symbol, Any}()
@@ -906,6 +909,8 @@ function parse_state0(model, datafile; normalize = true, cell_nz = 1)
             delete!(init, :Temperature)
         end
     end
+    # Compute EQUIL contacts with the original saturation laws.
+    normalize_model && normalize_reservoir_variables!(model)
     state0 = setup_reservoir_state(model, init)
     return state0
 end

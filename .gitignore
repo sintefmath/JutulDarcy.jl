@@ -36,3 +36,5 @@ docs/package.json
 *.dat
 /docs/.vscode
 *.png
+LocalPreferences.toml
+/JutulDarcyRun/executables/*/build/

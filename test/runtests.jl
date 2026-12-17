@@ -1,5 +1,10 @@
 using JutulDarcy, TestItems, Test, TestItemRunner
 
+@testitem "Runner and simulator construction" tags = [:ci_backends, :backends, :input] begin
+    include("runner.jl")
+    include("runner_build.jl")
+end
+
 @testitem "Mesh and reservoir" tags = [:ci_core, :mesh, :input, :wells] begin
     include("mesh_and_reservoir.jl")
     include("corner_geometry.jl")
