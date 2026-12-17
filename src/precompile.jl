@@ -18,13 +18,8 @@ function precompile_selection(value, choices, name)
     return selected
 end
 
-const PRECOMPILE_MODELS = let models = @load_preference("precompile_models", "auto")
-    # Keep existing LocalPreferences.toml files loadable after the rename.
-    if models isa AbstractVector
-        models = replace(models, "ccs" => "co2brine")
-    end
-    precompile_selection(models, PrecompileWorkloads.MODEL_NAMES, "model")
-end
+const PRECOMPILE_MODELS = precompile_selection(@load_preference("precompile_models", "auto"),
+    PrecompileWorkloads.MODEL_NAMES, "model")
 const PRECOMPILE_EOS = precompile_selection(@load_preference("precompile_eos", "auto"),
     PrecompileWorkloads.EOS_NAMES, "EOS")
 const PRECOMPILE_FILES = String.(@load_preference("precompile_files", String[]))
@@ -64,7 +59,7 @@ their previous values.
 - `models` and `eos` accept a symbol or list. With `:auto`, `full=false` selects
   a small set of examples and `full=true` selects all available choices.
 - `components` selects EOS component counts and smoother block sizes.
-  The default is `1:3`. Use `[5]` for five alone or `5` for `1:5`. EOS cases
+  The default is `1:3`. Use `[5]` for five alone or `1:5` for the range. EOS cases
   start at two components. Files and fixed models keep their own sizes.
 - `files` accepts DATA, AFI and trusted Julia scripts defining `case`.
   Use `models=[]` for files only and `files=[]` to clear the list.

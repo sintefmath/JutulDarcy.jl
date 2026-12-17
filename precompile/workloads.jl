@@ -63,9 +63,6 @@ const DEFAULT_CASES = ((:single_phase, false), (:immiscible_2ph, false), (:deck_
 
 function component_counts(components)
     valid(n) = n isa Integer && !(n isa Bool) && n > 0
-    if valid(components)
-        components = 1:components # Compatibility with scalar preferences.
-    end
     if !(components isa Union{AbstractVector,Tuple}) || !all(valid, components)
         throw(ArgumentError("components must be positive integer counts, e.g. 1:5 or [2, 5]"))
     end

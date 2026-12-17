@@ -8,10 +8,10 @@ using JutulDarcy: PrecompileWorkloads
     @test_throws ArgumentError set_precompile(eos = :unsupported)
     @test_throws ArgumentError set_precompile(files = [(@__FILE__) * ".missing"])
     small = app.precompile_plan()
-    for invalid in ([0], [2, -1], [true], [2.5], "1:3")
+    for invalid in (4, [0], [2, -1], [true], [2.5], "1:3")
         @test_throws ArgumentError set_precompile(components = invalid)
     end
-    for (input, counts) in ((1:4, [1, 2, 3, 4]), (4, [1, 2, 3, 4]), (2:2:6, [2, 4, 6]),
+    for (input, counts) in ((1:4, [1, 2, 3, 4]), (2:2:6, [2, 4, 6]),
             ([2, 5, 2], [2, 5]), ([5], [5]), ([1], [1]), (Int[], Int[]))
         plan = app.precompile_plan(models = [:compositional, :smoothers], components = input)
         @test plan.smoother_blocks == counts
@@ -20,7 +20,7 @@ using JutulDarcy: PrecompileWorkloads
     @test small.cases == app.DEFAULT_CASES
     @test length(small.compositions) == 2
     @test all(spec -> !spec.water && !spec.thermal && spec.eos == :pr, small.compositions)
-    full = app.precompile_plan(full = true, components = 2)
+    full = app.precompile_plan(full = true, components = 1:2)
     @test full.cases == app.PRECOMPILE_CASES
     @test full.olympus && full.smoother_blocks == [1, 2]
     @test length(full.compositions) == 4*length(app.EOS_NAMES)
@@ -33,7 +33,7 @@ using JutulDarcy: PrecompileWorkloads
         @test haskey(reservoir.primary_variables, :Temperature) == spec.thermal
     end
     selected = app.precompile_plan(models = [:co2brine, :geothermal, :compositional_water],
-        eos = [:srk], components = 4)
+        eos = [:srk], components = 1:4)
     @test length(selected.cases) == 5
     @test length(selected.compositions) == 3
     @test all(spec -> spec.water && spec.eos == :srk, selected.compositions)
