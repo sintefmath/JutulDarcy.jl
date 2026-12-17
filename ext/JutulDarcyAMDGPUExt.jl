@@ -4,9 +4,12 @@ module JutulDarcyAMDGPUExt
     JutulDarcy.kernel_abstractions_backend(::Val{:ka_amd}) = AMDGPU.ROCBackend()
 
     using PrecompileTools: @compile_workload
-    @compile_workload begin
+    function precompile_workloads()
         if JutulDarcy.PRECOMPILE_GPU && AMDGPU.functional() && AMDGPU.has_rocm_gpu()
-            JutulDarcy.precompile_runner(:ka_amd)
+            JutulDarcy.precompile_runner(:ka_amd; owner = @__MODULE__)
         end
+    end
+    @compile_workload begin
+        precompile_workloads()
     end
 end

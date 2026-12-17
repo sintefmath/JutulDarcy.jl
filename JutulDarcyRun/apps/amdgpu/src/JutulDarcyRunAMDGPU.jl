@@ -1,5 +1,6 @@
 module JutulDarcyRunAMDGPU
 
+import JutulDarcy
 using JutulDarcy.JutulDarcyRun: run_cli
 import AMDGPU
 

@@ -52,6 +52,7 @@ function build_executable(directory, argv = ARGS)
                 Pkg.instantiate(; allow_autoprecomp = false)
             end
             workload = String[write_warmup(stage, i, project["name"], path) for (i, path) in enumerate(cases)]
+            pushfirst!(workload, write_preference_warmup(stage, project["name"]))
             mktempdir(parent) do build_dir
                 bundle = joinpath(build_dir, "bundle")
                 create_app(package, bundle;

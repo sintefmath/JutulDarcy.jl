@@ -1,6 +1,7 @@
 module JutulDarcyRunHYPRE
 
 import HYPRE
+import JutulDarcy
 using JutulDarcy.JutulDarcyRun: run_cli
 
 function (@main)(args)

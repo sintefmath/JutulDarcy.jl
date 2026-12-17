@@ -1,5 +1,6 @@
 module JutulDarcyRunCUDA
 
+import JutulDarcy
 using JutulDarcy.JutulDarcyRun: run_cli
 import CUDA
 

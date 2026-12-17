@@ -3,6 +3,7 @@ module JutulDarcyRunMPI
 import HYPRE
 import MPI
 import PartitionedArrays
+import JutulDarcy
 using JutulDarcy.JutulDarcyRun: run_cli
 
 function (@main)(args)

@@ -20,13 +20,27 @@ function stage_app(stage, app, project, repo)
 
     preferences_path = joinpath(app, "LocalPreferences.toml")
     preferences = isfile(preferences_path) ? TOML.parsefile(preferences_path) : Dict{String, Any}()
-    # PackageCompiler traces the requested cases instead of running package workloads.
-    settings = get!(Dict{String, Any}, preferences, "JutulDarcy")
-    settings["precompile_mode"] = "none"
-    settings["precompile_gpu"] = false
-    settings["precompile_mpi"] = false
+    # PackageCompiler traces the same workloads explicitly in a separate process.
+    # Skip their automatic execution during the staging environment’s Pkg.precompile.
+    get!(Dict{String, Any}, preferences, "JutulDarcy")["precompile_workload"] = false
     open(io -> TOML.print(io, preferences), joinpath(package, "LocalPreferences.toml"), "w")
     return package
+end
+
+function write_preference_warmup(stage, package_name)
+    path = joinpath(stage, "warmup-preferences.jl")
+    open(path, "w") do io
+        println(io, "import JutulDarcy")
+        println(io, "import ", package_name)
+        print(io, """
+            JutulDarcy.precompile_workloads()
+            for name in (:JutulDarcyCUDAExt, :JutulDarcyAMDGPUExt, :JutulDarcyPartitionedArraysExt)
+                ext = Base.get_extension(JutulDarcy, name)
+                isnothing(ext) || ext.precompile_workloads()
+            end
+            """)
+    end
+    return path
 end
 
 function write_warmup(stage, number, package_name, case_path)

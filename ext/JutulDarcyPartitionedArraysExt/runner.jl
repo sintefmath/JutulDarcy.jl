@@ -1,8 +1,7 @@
 using Jutul: Cells, JutulCase, degrees_of_freedom_per_entity, simulate!
-using JutulDarcy: ReservoirSimResult, setup_mini_wellcase, setup_reservoir_simulator
+using JutulDarcy: ReservoirSimResult, setup_reservoir_simulator
 using JutulDarcy.JutulDarcyRun: check_solver_layout, limit_case, load_case,
-    parse_commandline, precompile_compositional_case,
-    precompile_olympus_setup, precompile_smoothers, publish_output, simulation_kwargs, with_run_log
+    publish_output, simulation_kwargs, with_run_log
 
 function JutulDarcy.JutulDarcyRun.run_mpi_case(path, extension, output_dir, name, _mode, args; kwarg)
     MPI.Init()
@@ -84,35 +83,17 @@ function can_run_mpi_precompile()
     ))
 end
 
-function precompile_mpi()
+function precompile_workloads()
+    JutulDarcy.PRECOMPILE_MPI || return nothing
     can_run_mpi_precompile() || return nothing
     MPI.Init()
     comm = MPI.COMM_WORLD
     MPI.Comm_size(comm) == 1 || return nothing
-    normalize_model = JutulDarcy.PRECOMPILE_NORMALIZED
-    JutulDarcy.PRECOMPILE_FULL && precompile_olympus_setup(; split_wells = true, normalize_model)
-    args = parse_commandline(["case.jl", "--info-level", "-1"], "jdrun-mpi", :mpi)
-    mktempdir() do dir
-        for physics in (:single_phase, :immiscible_2ph)
-            case = setup_mini_wellcase(physics; dims = (4, 1, 1), nstep = 1,
-                total_time = 60.0, block_backend = true, split_wells = true, normalize_model)
-            run_mpi_simulation(case, dir, "case", comm, args)
-        end
-        for ncomponents in 2:JutulDarcy.PRECOMPILE_COMPONENTS
-            case = precompile_compositional_case(ncomponents; split_wells = true, normalize_model)
-            run_mpi_simulation(case, dir, "case", comm, args)
-        end
-        JutulDarcy.PRECOMPILE_FULL || return nothing
-        for ncomponents in 1:JutulDarcy.PRECOMPILE_COMPONENTS
-            precompile_smoothers(Val(ncomponents), :default)
-        end
-    end
-    return nothing
+    run_case(case, dir, name, args) = run_mpi_simulation(case, dir, name, comm, args)
+    return JutulDarcy.precompile_runner(:mpi; owner = @__MODULE__, run_case)
 end
 
 using PrecompileTools: @compile_workload
 @compile_workload begin
-    if JutulDarcy.PRECOMPILE_MPI
-        precompile_mpi()
-    end
+    precompile_workloads()
 end

@@ -5,13 +5,15 @@ function load_case(path, extension; verbose, split_wells, include_tracers = true
         case = setup_case_from_afi(path; verbose, split_wells, normalize_model)
     else
         Base.include(Main, path)
-        case = Base.invokelatest() do
-            isdefined(Main, :case) || throw(ArgumentError("$path must define a top-level variable named case"))
-            return Main.case
-        end
+        case = Base.invokelatest(script_case, Main, path)
     end
     case isa JutulCase || throw(ArgumentError("$path must define case as a JutulCase, got $(typeof(case))"))
     return case
+end
+
+function script_case(scope, path)
+    isdefined(scope, :case) || throw(ArgumentError("$path must define a top-level variable named case"))
+    return scope.case
 end
 
 function limit_case(case::JutulCase, limit)

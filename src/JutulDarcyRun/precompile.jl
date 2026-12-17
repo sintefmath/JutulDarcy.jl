@@ -1,41 +1,87 @@
 using JutulDarcy: get_1d_reservoir, setup_well, setup_reservoir_model,
     setup_reservoir_state, setup_reservoir_forces, MultiPhaseCompositionalSystemLV,
-    LiquidPhase, VaporPhase, InjectorControl, ProducerControl, TotalRateTarget,
+    AqueousPhase, LiquidPhase, VaporPhase, InjectorControl, ProducerControl, TotalRateTarget,
     BottomHolePressureTarget
-using JutulDarcy.MultiComponentFlash: GenericCubicEOS, MolecularProperty, MultiComponentMixture, SoreideWhitson
+using JutulDarcy.MultiComponentFlash: GenericCubicEOS, MolecularProperty, MultiComponentMixture,
+    SoreideWhitson, PengRobinson, PengRobinsonCorrected, SoaveRedlichKwong, RedlichKwong, ZudkevitchJoffe, KValuesEOS
 
-const PRECOMPILE_CASES = (
-    (:single_phase, false),
-    (:immiscible_2ph, false),
-    (:deck_spe1, false),
-    (:deck_spe9, false),
-    (:deck_olympus, false),
-    (:geothermal, true),
-    (:deck_thermal, true),
-    (:co2brine_immiscible, false),
-    (:co2brine_immiscible, true),
-    (:co2brine_kvalue, false),
-    (:co2brine_kvalue, true),
-    (:gas_water, false),
-    (:gas_water, true),
-    (:deck_tracer, false),
+const MODEL_GROUPS = (
+    single_phase = ((:single_phase, false),),
+    immiscible = ((:immiscible_2ph, false), (:immiscible_3ph, false)),
+    blackoil = ((:bo_spe1, false), (:deck_spe1, false), (:deck_spe9, false)),
+    olympus = ((:deck_olympus, false),),
+    geothermal = ((:geothermal, true),),
+    thermal = ((:deck_thermal, true),),
+    ccs = ((:co2brine_immiscible, false), (:co2brine_immiscible, true),
+           (:co2brine_kvalue, false), (:co2brine_kvalue, true)),
+    gas_water = ((:gas_water, false), (:gas_water, true)),
+    tracer = ((:deck_tracer, false), (:deck_thermal_tracer, true)),
 )
+const PRECOMPILE_CASES = tuple(Iterators.flatten(values(MODEL_GROUPS))...)
+const COMPOSITIONAL_MODELS = (:compositional, :compositional_water,
+    :thermal_compositional, :thermal_compositional_water)
+const MODEL_NAMES = (keys(MODEL_GROUPS)..., COMPOSITIONAL_MODELS..., :smoothers)
+const DEFAULT_CASES = ((:single_phase, false), (:immiscible_2ph, false), (:deck_spe1, false))
 
-function precompile_case(physics, thermal; normalize_model = false)
-    if physics in (:co2brine_immiscible, :co2brine_kvalue, :gas_water)
-        return precompile_storage_case(physics, thermal; normalize_model)
+function precompile_plan(; full = false, models = :auto, eos = :auto, components = 3)
+    selected = models === :auto ? (full ? MODEL_NAMES : (:compositional,)) : models
+    equations = eos === :auto ? (full ? EOS_NAMES : (:pr,)) : eos
+    cases = models === :auto && !full ? DEFAULT_CASES :
+        tuple((case for name in selected if haskey(MODEL_GROUPS, name) for case in MODEL_GROUPS[name])...)
+    compositions = [(; ncomponents, eos = equation,
+            water = name in (:compositional_water, :thermal_compositional_water),
+            thermal = name in (:thermal_compositional, :thermal_compositional_water))
+        for name in selected if name in COMPOSITIONAL_MODELS
+        for equation in equations for ncomponents in 2:components]
+    return (; cases, compositions, olympus = :olympus in selected, smoothers = :smoothers in selected)
+end
+
+function precompile_case(physics, thermal; normalize_model = false, split_wells = false)
+    if physics in (:immiscible_3ph, :co2brine_immiscible, :co2brine_kvalue, :gas_water)
+        return precompile_storage_case(physics, thermal; normalize_model, split_wells)
     elseif physics in (:deck_spe1, :deck_spe9)
         name = physics == :deck_spe1 ? "SPE1" : "SPE9"
         deck = JutulDarcy.GeoEnergyIO.test_input_file_path(name, name * ".DATA")
     elseif physics == :deck_olympus
         deck = joinpath(pkgdir(JutulDarcy), "test", "data", "OLYMPUS_SMALL.DATA")
-    elseif physics in (:deck_thermal, :deck_tracer)
-        filename = physics == :deck_thermal ? "HEAT_SMALL.DATA" : "TRACER_SMALL.DATA"
+    elseif physics in (:deck_thermal, :deck_tracer, :deck_thermal_tracer)
+        filename = physics == :deck_thermal ? "HEAT_SMALL.DATA" :
+            physics == :deck_tracer ? "TRACER_SMALL.DATA" : "THERMAL_TRACER_SMALL.DATA"
         deck = joinpath(pkgdir(JutulDarcy), "test", "data", "thermal", filename)
     else
-        return JutulDarcy.setup_mini_wellcase(physics; nstep = 1, total_time = 60.0, block_backend = true, normalize_model)
+        return JutulDarcy.setup_mini_wellcase(physics; nstep = 1, total_time = 60.0, block_backend = true, normalize_model, split_wells)
     end
-    return load_precompile_deck(deck; normalize_model)[1:1]
+    return load_precompile_file(deck; normalize_model, split_wells)
+end
+
+function precompile_file_path(path)
+    path isa AbstractString || throw(ArgumentError("Expected a precompile file path"))
+    path = abspath(expanduser(path))
+    lowercase(splitext(path)[2]) in (".data", ".afi", ".jl") ||
+        throw(ArgumentError("Expected a DATA, AFI or Julia file, got $path"))
+    isfile(path) || throw(ArgumentError("Precompile file does not exist: $path"))
+    return path
+end
+
+function load_precompile_file(path; owner = JutulDarcy, split_wells = false, normalize_model = false)
+    path = precompile_file_path(path)
+    extension = lowercase(splitext(path)[2])
+    if extension == ".jl"
+        # Include while this child module is open. Mutating Main or a closed
+        # module during package precompilation breaks incremental compilation.
+        name = gensym(:JutulDarcyWarmup)
+        scope = Core.eval(owner, :(module $name
+            include($path)
+        end))
+        case = Base.invokelatest(script_case, scope, path)
+        case isa JutulCase || throw(ArgumentError("$path must define case as a JutulCase"))
+    else
+        Base.include_dependency(path)
+        case = redirect_stdio(; stdout = devnull, stderr = devnull) do
+            load_case(path, extension; verbose = false, split_wells, normalize_model)
+        end
+    end
+    return limit_case(case, 1)
 end
 
 function load_precompile_deck(deck; split_wells = false, normalize_model = false)
@@ -57,7 +103,14 @@ function precompile_olympus_setup(; split_wells = false, strict = true, normaliz
     end
 end
 
-function precompile_compositional_case(ncomponents; split_wells = false, normalize_model = false)
+const EOS_TYPES = (
+    pr = PengRobinson, prcorr = PengRobinsonCorrected, srk = SoaveRedlichKwong,
+    rk = RedlichKwong, zj = ZudkevitchJoffe,
+)
+const EOS_NAMES = (keys(EOS_TYPES)..., :kvalue)
+
+function precompile_compositional_case(ncomponents; split_wells = false, normalize_model = false,
+        eos = :pr, water = false, thermal = false)
     domain = get_1d_reservoir(4)
     wells = [setup_well(domain, [1]; name = :Injector),
         setup_well(domain, [4]; name = :Producer)]
@@ -65,27 +118,44 @@ function precompile_compositional_case(ncomponents; split_wells = false, normali
         "n-Hexane", "n-Heptane", "n-Octane", "n-Nonane", "n-Undecane", "n-Dodecane")
     properties = [MolecularProperty(species[mod1(i, length(species))]) for i in 1:ncomponents]
     mixture = MultiComponentMixture(properties)
-    system = MultiPhaseCompositionalSystemLV(GenericCubicEOS(mixture), (LiquidPhase(), VaporPhase());
-        reference_densities = (750.0, 1.0))
+    if eos == :kvalue
+        equation = KValuesEOS([isodd(i) ? 5.0 : 0.05 for i in 1:ncomponents], mixture)
+    else
+        equation = GenericCubicEOS(mixture, EOS_TYPES[eos]())
+    end
+    phases = (LiquidPhase(), VaporPhase())
+    densities = (750.0, 1.0)
+    if water
+        phases = (AqueousPhase(), phases...)
+        densities = (1000.0, densities...)
+    end
+    system = MultiPhaseCompositionalSystemLV(equation, phases; reference_densities = densities)
     model, parameters = setup_reservoir_model(domain, system;
-        wells, extra_out = true, block_backend = true, split_wells, normalize_model)
+        wells, extra_out = true, block_backend = true, split_wells, normalize_model, thermal)
+    saturation = water ? (; ImmiscibleSaturation = 0.2) : (;)
     state0 = setup_reservoir_state(model; Pressure = 8e6, Temperature = 320.0,
-        OverallMoleFractions = fill(1 / ncomponents, ncomponents))
-    injection = zeros(ncomponents)
+        OverallMoleFractions = fill(1 / ncomponents, ncomponents), saturation...)
+    injection = zeros(ncomponents + water)
     injection[1] = 1.0
     controls = Dict(
-        :Injector => InjectorControl(TotalRateTarget(1e-5), injection; density = 1.0),
+        :Injector => InjectorControl(TotalRateTarget(1e-5), injection; density = 1.0, temperature = 320.0),
         :Producer => ProducerControl(BottomHolePressureTarget(7.95e6)),
     )
     forces = setup_reservoir_forces(model; control = controls)
     return JutulCase(model, [1.0], forces; state0, parameters)
 end
 
-function precompile_storage_case(physics, thermal; normalize_model = false)
+function precompile_storage_case(physics, thermal; normalize_model = false, split_wells = false)
     domain = get_1d_reservoir(4)
     wells = [setup_well(domain, [1]; name = :Injector),
         setup_well(domain, [4]; name = :Producer)]
-    if physics == :gas_water
+    if physics == :immiscible_3ph
+        system = JutulDarcy.ImmiscibleSystem((AqueousPhase(), LiquidPhase(), VaporPhase());
+            reference_densities = (1000.0, 750.0, 1.0))
+        options = (;)
+        composition = (Saturations = [0.2, 0.7, 0.1],)
+        injection = [1.0, 0.0, 0.0]
+    elseif physics == :gas_water
         mixture = MultiComponentMixture(["Water", "Methane", "CarbonDioxide"];
             names = ["H2O", "C1", "CO2"])
         eos = GenericCubicEOS(mixture, SoreideWhitson(mixture))
@@ -102,7 +172,7 @@ function precompile_storage_case(physics, thermal; normalize_model = false)
         injection = [0.0, 1.0]
     end
     model, parameters = setup_reservoir_model(domain, system;
-        wells, extra_out = true, block_backend = true, thermal, normalize_model, options...)
+        wells, extra_out = true, block_backend = true, thermal, normalize_model, split_wells, options...)
     state0 = setup_reservoir_state(model; Pressure = 1.5e7, Temperature = 325.0, composition...)
     controls = Dict(
         :Injector => InjectorControl(TotalRateTarget(1e-5), injection; density = 100.0, temperature = 320.0),
@@ -143,40 +213,51 @@ function precompile_smoothers(::Val{N}, mode) where N
     return nothing
 end
 
-function precompile_simulations(mode, command; strict = true, full = true, components = 5, normalize_model = false)
-    full && precompile_olympus_setup(; strict, normalize_model)
-    cases = full ? PRECOMPILE_CASES : ((:single_phase, false), (:immiscible_2ph, false), (:deck_spe1, false))
+function precompile_simulations(mode, command; strict = true, full = false, components = 3,
+        models = :auto, eos = :auto, files = String[], owner = JutulDarcy, normalize_model = false, run_case = nothing)
+    plan = precompile_plan(; full, components, models, eos)
+    split_wells = mode == :mpi
+    options = (; split_wells, normalize_model)
+    plan.olympus && precompile_olympus_setup(; strict, options...)
+    function attempt(f, workload)
+        try
+            f()
+        catch err
+            (strict || err isa InterruptException) && rethrow()
+            @warn "JutulDarcy precompilation failed" mode workload exception = (err, catch_backtrace())
+        end
+    end
     mktempdir() do dir
-        args = parse_commandline(["case.jl", "--info-level", "-1"], command, mode)
-        for (physics, thermal) in cases
-            try
-                case = precompile_case(physics, thermal; normalize_model)
+        args = parse_commandline(["case.jl", "--info-level", "-1", "--number-of-steps", "1"], command, mode)
+        function simulate(case)
+            if isnothing(run_case)
                 run_simulation(case, dir, "case", mode, args)
-            catch err
-                err isa InterruptException && rethrow()
-                @warn "Simulation precompile workload failed" mode physics thermal exception = (err, catch_backtrace())
-                strict && rethrow()
+            else
+                run_case(case, dir, "case", args)
             end
         end
-        # A one-component system uses the single-phase workload above.
-        for ncomponents in 2:components
-            try
-                case = precompile_compositional_case(ncomponents; normalize_model)
-                run_simulation(case, dir, "case", mode, args)
-            catch err
-                err isa InterruptException && rethrow()
-                @warn "Compositional precompile workload failed" mode ncomponents exception = (err, catch_backtrace())
-                strict && rethrow()
+        for (physics, thermal) in plan.cases
+            attempt((; physics, thermal)) do
+                simulate(precompile_case(physics, thermal; options...))
             end
         end
-        full || return nothing
-        for ncomponents in 1:components
-            try
-                precompile_smoothers(Val(ncomponents), mode)
-            catch err
-                err isa InterruptException && rethrow()
-                @warn "Smoother precompile workload failed" mode ncomponents exception = (err, catch_backtrace())
-                strict && rethrow()
+        for composition in plan.compositions
+            attempt(composition) do
+                simulate(precompile_compositional_case(composition.ncomponents; options...,
+                    eos = composition.eos, water = composition.water, thermal = composition.thermal))
+            end
+        end
+        for path in files
+            attempt(path) do
+                case = load_precompile_file(path; owner, options...)
+                Base.invokelatest(simulate, case)
+            end
+        end
+        if plan.smoothers
+            for n in 1:components
+                attempt((; smoother_block = n)) do
+                    precompile_smoothers(Val(n), split_wells ? :default : mode)
+                end
             end
         end
     end
