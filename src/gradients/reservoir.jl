@@ -346,7 +346,7 @@ setup and optimization process:
 - `simulator`: Custom simulator instance (default: `missing`).
 - `config`: Configuration for the simulator (default: `missing`).
 - `deps`: Dependencies for the optimization (default: `:parameters_and_state0`).
-- `mode`: Mode for the simulator setup (default: `:default`).
+- `mode`: Simulator mode. Defaults to the project setting.
 
 # Notes
 If you are optimizing forces (i.e. well constraints or boundary conditions), you
@@ -358,7 +358,7 @@ where only parameters and initial state are changed.
 function optimize_reservoir(dopt::DictParameters, objective, setup_fn = dopt.setup_function;
         info_level = 0,
         simulator_arg = DEFAULT_OPTIMIZER_SIMULATOR_ARG,
-        mode = :default,
+        mode = get(simulator_arg, :mode, default_mode()),
         simulator = missing,
         config = missing,
         deps = :parameters_and_state0,
@@ -384,7 +384,7 @@ Compute gradients of `objective` function with respect to parametrized problem
 function parameters_gradient_reservoir(dopt::DictParameters, objective, setup_fn = dopt.setup_function;
         simulator_arg = DEFAULT_OPTIMIZER_SIMULATOR_ARG,
         simulator = missing,
-        mode = :default,
+        mode = get(simulator_arg, :mode, default_mode()),
         config = missing,
         deps = :parameters_and_state0,
         kwarg...
@@ -403,7 +403,7 @@ function reservoir_optimization_problem(dopt::DictParameters, objective, setup_f
         simulator_arg = DEFAULT_OPTIMIZER_SIMULATOR_ARG,
         simulator = missing,
         config = missing,
-        mode = :default,
+        mode = get(simulator_arg, :mode, default_mode()),
         deps = :parameters_and_state0,
         info_level = 0,
         kwarg...

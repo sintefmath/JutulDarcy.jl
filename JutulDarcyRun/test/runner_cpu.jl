@@ -16,7 +16,10 @@ using JutulDarcyRun
 
         args = [deck, "--output-path", dir, "--number-of-steps", "1",
             "--normalize-model", "--csv", "--info-level", "-1", "--header", "false"]
+        csv = mkdir(joinpath(dir, "CSV"))
+        write(joinpath(csv, "notes.txt"), "keep")
         @test JutulDarcyRun.run_cli(args, "jdrun", mode) == 0
+        @test read(joinpath(csv, "notes.txt"), String) == "keep"
         for ext in ("EGRID", "SMSPEC", "UNSMRY", "UNRST")
             @test filesize(joinpath(dir, "OLYMPUS_SMALL.$ext")) > 0
         end

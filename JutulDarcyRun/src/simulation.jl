@@ -10,20 +10,11 @@ function check_solver_layout(case, mode, args)
     return nothing
 end
 
-function case_preconditioner(case, args, precond)
-    if isnothing(args[:precond]) && precond == :cprw
-        reservoir = JutulDarcy.reservoir_model(case)
-        if degrees_of_freedom_per_entity(reservoir, Cells()) == 1
-            return :dilu
-        end
-        model = case.model
-        grouped = model isa MultiModel && model.groups isa AbstractVector && maximum(model.groups; init = 0) > 1
-        # The well pressure map uses off-diagonal CSR blocks and assumes no tracer equations.
-        if !grouped || !(reservoir.context isa ParallelCSRContext) || haskey(reservoir.equations, :tracers)
-            return :cpr
-        end
-    end
-    return precond
+# Let simulator setup select CPR or CPRW for coupled systems.
+function case_preconditioner(case, kwarg)
+    haskey(kwarg, :precond) && return kwarg[:precond]
+    reservoir = JutulDarcy.reservoir_model(case)
+    return degrees_of_freedom_per_entity(reservoir, Cells()) == 1 ? :dilu : missing
 end
 
 function run_serial_case(path, extension, output_dir, name, mode, args; kwarg)
@@ -50,11 +41,11 @@ function run_simulation(case::JutulCase, output_dir, name, mode, args; kwarg = s
             end
         end
     end
-    precond = case_preconditioner(case, args, kwarg[:precond])
+    precond = case_preconditioner(case, kwarg)
     mkpath(output_dir)
     mktempdir(output_dir) do scratch
         native = mkdir(joinpath(scratch, "jutul"))
-        result = simulate_reservoir(case; output_path = native, kwarg..., precond)
+        result = simulate_reservoir(case; output_path = native, merge_wells = false, kwarg..., precond)
         publish_output(result, case, scratch, output_dir, name, args)
     end
     return nothing

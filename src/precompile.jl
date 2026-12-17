@@ -1,13 +1,28 @@
 # Use the same preference implementation as the existing workload macros.
 using PrecompileTools.Preferences: Preferences, @load_preference
 
+default_mode() = Symbol(@load_preference("default_mode", "default"))
+
+"""
+    set_default_mode(mode)
+
+Set the simulation mode for the active project. For example, use
+`set_default_mode(:ka)` for KernelAbstractions on CPU and
+`set_default_mode(:default)` to restore the standard solver.
+An explicit `mode` takes precedence. This does not change precompile
+workloads or the backend selected by a command-line app.
+"""
+function set_default_mode(mode::Symbol)
+    modes = (:default, :ka, :ka_cpu, :ka_cpu_static, :ka_cuda, :ka_amd, :ka_metal, :mpi, :parray, :debug)
+    mode in modes || throw(ArgumentError("Unknown mode $mode. Choose from $(join(modes, ", "))"))
+    Preferences.set_preferences!(JutulDarcy, "default_mode" => String(mode); force = true)
+    return nothing
+end
+
 const PRECOMPILE_MODE = Symbol(@load_preference("precompile_mode", "default"))
 const PRECOMPILE_MPI = @load_preference("precompile_mpi", false)
 const PRECOMPILE_GUI = @load_preference("precompile_gui", false)
 const PRECOMPILE_GPU = @load_preference("precompile_gpu", false)
-const PRECOMPILE_COMPONENTS = @load_preference("precompile_components", 1:3)
-const PRECOMPILE_FULL = @load_preference("precompile_full", false)
-const PRECOMPILE_NORMALIZED = @load_preference("precompile_normalized", false)
 
 function precompile_selection(value, choices, name)
     value in (:auto, "auto") && return :auto
@@ -19,11 +34,14 @@ function precompile_selection(value, choices, name)
     return selected
 end
 
-const PRECOMPILE_MODELS = precompile_selection(@load_preference("precompile_models", "auto"),
-    PrecompileWorkloads.MODEL_NAMES, "model")
-const PRECOMPILE_EOS = precompile_selection(@load_preference("precompile_eos", "auto"),
-    PrecompileWorkloads.EOS_NAMES, "EOS")
-const PRECOMPILE_FILES = String.(@load_preference("precompile_files", String[]))
+const PRECOMPILE_OPTIONS = (
+    components = @load_preference("precompile_components", 1:3),
+    full = @load_preference("precompile_full", false),
+    normalize_model = @load_preference("precompile_normalized", false),
+    models = precompile_selection(@load_preference("precompile_models", "auto"), PrecompileWorkloads.MODEL_NAMES, "model"),
+    eos = precompile_selection(@load_preference("precompile_eos", "auto"), PrecompileWorkloads.EOS_NAMES, "EOS"),
+    files = String.(@load_preference("precompile_files", String[])),
+)
 
 function launcher_projects(root)
     apps = joinpath(root, "JutulDarcyRun", "apps")
@@ -54,7 +72,7 @@ their previous values.
 
 - `mode` selects CPU workloads. Use `:default` for the standard solver, `:ka`
   for KernelAbstractions, `:both` for both or `:none` to skip CPU workloads.
-  Choose the solver for each actual simulation separately.
+  Use [`set_default_mode`](@ref) to select the solver for simulations.
 - `gpu=true` adds CUDA or AMDGPU workloads on a working device. `mpi=true`
   adds a single-rank MPI run. Each requires its extension to load.
 - `gui=true` precompiles the reservoir, summary, well and field viewers when
@@ -96,11 +114,9 @@ function set_precompile(; mode = nothing, gpu::Union{Nothing,Bool} = nothing,
         paths = files isa AbstractString ? (files,) : files
         push!(settings, "precompile_files" => unique(String[PrecompileWorkloads.precompile_file_path(p) for p in paths]))
     end
-    isnothing(mpi) || push!(settings, "precompile_mpi" => mpi)
-    isnothing(gui) || push!(settings, "precompile_gui" => gui)
-    isnothing(gpu) || push!(settings, "precompile_gpu" => gpu)
-    isnothing(full) || push!(settings, "precompile_full" => full)
-    isnothing(normalize_model) || push!(settings, "precompile_normalized" => normalize_model)
+    for (key, value) in pairs((; mpi, gui, gpu, full, normalized = normalize_model))
+        isnothing(value) || push!(settings, "precompile_$key" => value)
+    end
     if !isempty(settings)
         set_runner_preferences(Base.active_project(), settings; launchers)
         @info "Restart Julia to apply JutulDarcy precompile preferences."
@@ -108,18 +124,13 @@ function set_precompile(; mode = nothing, gpu::Union{Nothing,Bool} = nothing,
     return nothing
 end
 
-function precompile_runner(mode; owner = nothing, run_case = nothing, strict = false)
-    PrecompileWorkloads.precompile_simulations(mode; strict, run_case, owner,
-        models = PRECOMPILE_MODELS, eos = PRECOMPILE_EOS, files = PRECOMPILE_FILES,
-        components = PRECOMPILE_COMPONENTS, full = PRECOMPILE_FULL,
-        normalize_model = PRECOMPILE_NORMALIZED)
+function precompile_workloads(mode; strict = false, kwarg...)
+    PrecompileWorkloads.precompile_simulations(mode; PRECOMPILE_OPTIONS..., strict, kwarg...)
 end
 
-function precompile_workloads(; strict = false, owner = nothing, run_case = nothing)
+function precompile_workloads(; kwarg...)
     for mode in (:default, :ka)
-        if PRECOMPILE_MODE in (mode, :both)
-            precompile_runner(mode; strict, owner, run_case)
-        end
+        PRECOMPILE_MODE in (mode, :both) && precompile_workloads(mode; kwarg...)
     end
 end
 

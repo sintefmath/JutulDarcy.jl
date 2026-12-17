@@ -52,7 +52,7 @@ end
 
 @testset "CPRW default and override" begin
     for mode in (:ka, :default, :ka_cuda, :ka_amd)
-        @test options(mode)[:precond] == :cprw
+        @test !haskey(options(mode), :precond)
         @test options(mode)[:linear_solver_arg].smoother_type == :ka_dilu
         @test options(mode, "--precond", "cpr")[:precond] == :cpr
     end
@@ -64,13 +64,14 @@ end
         @test config[:linear_solver].preconditioner.variant == :cprw
     end
     single = JutulDarcy.setup_mini_wellcase(:single_phase; nstep = 1, block_backend = true)
-    args = JutulDarcyRun.parse_commandline(["case.jl"], "jdrun-ka", :ka)
-    @test JutulDarcyRun.case_preconditioner(case, args, :cprw) == :cprw
-    @test JutulDarcyRun.case_preconditioner(single, args, :cprw) == :dilu
+    @test JutulDarcyRun.case_preconditioner(single, options(:ka)) == :dilu
+    @test JutulDarcyRun.case_preconditioner(single, options(:ka, "--precond", "ilu0")) == :ilu0
     tracer = JutulDarcy.PrecompileWorkloads.precompile_case(:deck_tracer, false)
-    @test JutulDarcyRun.case_preconditioner(tracer, args, :cprw) == :cpr
     csc = JutulDarcy.setup_mini_wellcase(:immiscible_2ph; nstep = 1, backend = :csc)
-    @test JutulDarcyRun.case_preconditioner(csc, args, :cprw) == :cpr
+    for input in (tracer, csc)
+        _, config = setup_reservoir_simulator(input; options(:default)...)
+        @test config[:linear_solver].preconditioner.variant == :cpr
+    end
 end
 
 @testset "Standalone preconditioners" begin

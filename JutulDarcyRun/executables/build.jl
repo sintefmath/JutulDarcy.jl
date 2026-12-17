@@ -3,16 +3,18 @@ using PackageCompiler: create_app
 using Pkg
 include("stage.jl")
 
-function build_settings(variant, output)
+function build_settings()
     settings = ArgParseSettings(
-        prog = "julia --project=executables executables/$variant/build.jl",
+        prog = "julia --project=executables executables/build.jl",
         description = "Build the executable and warm up on the first report step of each supplied case.",
         autofix_names = true,
     )
     @add_arg_table! settings begin
+        "variant"
+            help = "App to build (hypre, ka, cuda, amdgpu or mpi)"
+            required = true
         "--output-path"
             help = "Destination for the executable bundle"
-            default = output
         "--cpu-target"
             help = "Julia CPU target (use generic for wider CPU compatibility)"
             default = "native"
@@ -26,21 +28,21 @@ function build_settings(variant, output)
     return settings
 end
 
-function build_executable(directory, argv = ARGS)
-    repo = dirname(@__DIR__)
-    variant = basename(normpath(directory))
-    app = joinpath(repo, "apps", variant)
+function build_executable(argv = ARGS)
+    args = parse_args(argv, build_settings(); as_symbols = true)
+    variant = args[:variant]
+    apps = joinpath(dirname(@__DIR__), "apps")
+    variant in readdir(apps) || throw(ArgumentError("Unknown app $variant"))
+    app = joinpath(apps, variant)
     project = TOML.parsefile(joinpath(app, "Project.toml"))
     command = only(keys(project["apps"]))
-    settings = build_settings(variant, joinpath(directory, "build", command))
-    args = parse_args(argv, settings; as_symbols = true)
     cases = abspath.(args[:cases])
     for path in cases
         isfile(path) || throw(ArgumentError("Case file does not exist: $path"))
         lowercase(splitext(path)[2]) in (".data", ".afi", ".jl") ||
             throw(ArgumentError("Expected a .DATA, .AFI, or .jl case, got $path"))
     end
-    destination = abspath(args[:output_path])
+    destination = abspath(something(args[:output_path], joinpath(@__DIR__, variant, "build", command)))
     isempty(basename(destination)) && (destination = dirname(destination))
     ispath(destination) && throw(ArgumentError("Output path already exists: $destination"))
     parent = mkpath(dirname(destination))
@@ -69,3 +71,5 @@ function build_executable(directory, argv = ARGS)
     println("Built ", joinpath(destination, "bin", command * (Sys.iswindows() ? ".exe" : "")))
     return nothing
 end
+
+build_executable()

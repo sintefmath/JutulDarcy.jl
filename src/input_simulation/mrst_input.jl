@@ -1560,10 +1560,10 @@ function simulate_mrst_case(fn;
         extra_outputs::Vector{Symbol} = [:Saturations],
         output_path = nothing,
         backend = :csr,
-        mode = :default,
+        mode = default_mode(),
         nthreads = Threads.nthreads(),
         minbatch = 1000,
-        split_wells = false,
+        split_wells = mode == :mpi,
         write_mrst = false,
         write_output = true,
         ds_max = 0.2,
@@ -1735,9 +1735,9 @@ function simulate_mrst_case(fn;
             jutul_message("MRST model", "Model set up. Skipping simulation as do_sim = false.")
         end
     end
-    if mode != :default
+    if do_sim && mode != :default
         return result
-    elseif legacy_output
+    elseif !do_sim || legacy_output
         setup = (case = case, sim = sim, config = cfg, mrst = mrst_data)
         return (states, reports, output_path, setup)
     else

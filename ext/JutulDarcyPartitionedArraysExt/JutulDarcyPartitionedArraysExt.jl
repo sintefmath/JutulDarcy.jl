@@ -218,13 +218,13 @@ module JutulDarcyPartitionedArraysExt
         ))
     end
 
-    function precompile_workloads(; strict = false, owner = nothing, run_case = nothing)
+    function precompile_workloads(; kwarg...)
         JutulDarcy.PRECOMPILE_MPI || return nothing
         can_run_mpi_precompile() || return nothing
         MPI.Init()
         comm = MPI.COMM_WORLD
         MPI.Comm_size(comm) == 1 || return nothing
-        return JutulDarcy.precompile_runner(:mpi; strict, owner, run_case)
+        return JutulDarcy.precompile_workloads(:mpi; kwarg...)
     end
 
     using PrecompileTools: @compile_workload

@@ -1,10 +1,9 @@
 module StandardOutput
 
-import Jutul
 using DelimitedFiles: writedlm
 using Dates: DateTime
 using Jutul: JutulCase, MultiModel, UnstructuredMesh, evaluate_all_secondary_variables,
-    number_of_cells, physical_representation, report_times
+    number_of_cells, physical_representation
 using GeoEnergyIO: BinaryKeyword, KeywordFile, write_egrid, write_restart, write_summary
 using GeoEnergyIO.InputParser: DeckUnitSystem
 using GeoEnergyIO.StandardIO: case_base, convert_array, unit_code
@@ -132,19 +131,13 @@ function write_standard_restart(result::ReservoirSimResult, case::JutulCase, pat
     start_date = output_start_date(case)
 
     wells = restart_well_records(case, dims, cell_map)
-    if length(result.result.states) == length(result.states)
-        states = result.result.states
-        elapsed = report_times(result.result.reports[eachindex(states)])
-    else
-        states, dt, _ = Jutul.expand_to_ministeps(result.result)
-        elapsed = cumsum(dt)
-    end
+    states = result.states
     isempty(states) && throw(ArgumentError("Restart output requires at least one completed report step."))
     steps = RestartSteps(length(states)) do i
-        stored = states[i][:Reservoir]
+        stored = states[i]
         state = complete_output_state(model, stored, parameters, required)
         headers = standard_headers(dims, length(cell_map);
-            units, phases = phase_mask, elapsed = elapsed[i], start_date, report_step = i)
+            units, phases = phase_mask, elapsed = result.time[i], start_date, report_step = i)
         solution = BinaryKeyword[]
         pressure = view(state[:Pressure], order)
         if output_phase != ref_phase && haskey(state, :CapillaryPressure)

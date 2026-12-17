@@ -19,6 +19,22 @@ Restart Julia and load JutulDarcy again. Julia runs the first report step
 of the deck alongside the built-in examples. This makes precompilation slower but can
 speed up the first simulation in each new session.
 
+## Choose the default simulation mode
+
+Use `set_default_mode` to remember a solver for the active Julia project.
+The change applies immediately.
+
+```julia
+using JutulDarcy
+set_default_mode(:ka)                    # KernelAbstractions on CPU
+simulate_reservoir(case)                 # Uses :ka
+simulate_reservoir(case; mode = :default) # Override for one run
+set_default_mode(:default)               # Restore the standard solver
+```
+
+Use `set_precompile(mode = :ka)` separately to warm up that solver.
+Command-line apps select their own backend.
+
 ## Run a deck from the command line
 
 With Julia 1.12 or later, start at the root of the JutulDarcy checkout.
@@ -32,8 +48,8 @@ julia --project=apps/hypre -m JutulDarcyRunHYPRE ../test/data/OLYMPUS_SMALL.DATA
 
 The log, grid, restart and summary files are in `results/`. Substitute your own
 DATA, AFI or Julia file. Use `--help` for options, `--vtk` for ParaView or `--csv`
-for summary tables. Reruns replace matching files and `--csv` replaces the
-entire `CSV/` directory.
+for summary tables. Reruns overwrite matching files only. Use a fresh output
+directory to keep tables from different runs separate.
 
 For other backends, change the project and module in the commands above.
 
@@ -52,7 +68,7 @@ The optional deck argument adds its first report step to the build.
 
 ```sh
 julia --project=executables -e 'using Pkg; Pkg.instantiate()'
-julia --project=executables executables/hypre/build.jl ../test/data/OLYMPUS_SMALL.DATA
+julia --project=executables executables/build.jl hypre ../test/data/OLYMPUS_SMALL.DATA
 executables/hypre/build/jdrun-hypre/bin/jdrun-hypre ../test/data/OLYMPUS_SMALL.DATA --output-path results-standalone
 ```
 
@@ -130,5 +146,6 @@ set_precompile(mode = :default, gpu = false, mpi = false, gui = false, full = fa
 ### Keyword reference
 
 ```@docs
+set_default_mode
 set_precompile
 ```

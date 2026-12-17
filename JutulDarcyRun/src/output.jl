@@ -6,7 +6,11 @@ function publish_output(result, case, scratch, output_dir, name, args)
         for file in readdir(standard)]
     formats = ["unified Eclipse"]
     if args[:csv]
-        write_summary_csv(result, mkdir(joinpath(scratch, "CSV")))
+        csv = mkdir(joinpath(scratch, "CSV"))
+        write_summary_csv(result, csv)
+        for file in readdir(csv)
+            push!(files, (joinpath(csv, file), joinpath(output_dir, "CSV", file)))
+        end
         push!(formats, "CSV")
     end
     if args[:vtk]
@@ -22,15 +26,13 @@ function publish_output(result, case, scratch, output_dir, name, args)
         for (_, path) in files
             isdir(path) && throw(ArgumentError("Output file path is a directory: $path"))
         end
-        csv_path = joinpath(output_dir, "CSV")
-        if args[:csv] && ispath(csv_path) && !isdir(csv_path)
-            throw(ArgumentError("CSV output path is not a directory: $csv_path"))
+        if args[:csv]
+            csv_path = joinpath(output_dir, "CSV")
+            islink(csv_path) && throw(ArgumentError("CSV output path is a symlink: $csv_path"))
+            mkpath(csv_path)
         end
         for (source, path) in files
             Base.Filesystem.rename(source, path)
-        end
-        if args[:csv]
-            replace_csv_directory(scratch, csv_path)
         end
     end
     if args[:print_wells]
@@ -38,20 +40,6 @@ function publish_output(result, case, scratch, output_dir, name, args)
     end
     if args[:info_level] >= 0
         jutul_message("Output", "Wrote $(join(formats, ", ")) output to $output_dir")
-    end
-    return nothing
-end
-
-function replace_csv_directory(scratch, destination)
-    previous = joinpath(scratch, "previous-csv")
-    if isdir(destination)
-        Base.Filesystem.rename(destination, previous)
-    end
-    try
-        Base.Filesystem.rename(joinpath(scratch, "CSV"), destination)
-    catch
-        isdir(previous) && Base.Filesystem.rename(previous, destination)
-        rethrow()
     end
     return nothing
 end

@@ -263,5 +263,5 @@ module JutulDarcy
 
     include("../precompile/workloads.jl")
     include("precompile.jl")
-    export set_precompile
+    export set_precompile, set_default_mode
 end # module

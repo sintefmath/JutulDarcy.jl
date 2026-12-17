@@ -1,6 +1,30 @@
 using Test, JutulDarcy, Jutul
 using JutulDarcy: PrecompileWorkloads
 
+@testset "Project simulation mode" begin
+    @test_throws ArgumentError set_default_mode(:both)
+    case = JutulDarcy.setup_mini_wellcase(:immiscible_2ph; nstep = 1)
+    function context(; kwarg...)
+        sim, _ = setup_reservoir_simulator(case; info_level = -1, kwarg...)
+        return JutulDarcy.reservoir_model(sim.model).context
+    end
+    mktempdir() do dir
+        previous = Base.active_project(false)
+        project = joinpath(dir, "Project.toml")
+        cp(Base.active_project(), project)
+        try
+            Base.set_active_project(project)
+            set_default_mode(:ka)
+            @test context() isa Jutul.KernelAbstractionsContext
+            @test context(mode = :default) isa Jutul.ParallelCSRContext
+            set_default_mode(:default)
+            @test context() isa Jutul.ParallelCSRContext
+        finally
+            Base.set_active_project(previous)
+        end
+    end
+end
+
 @testset "Precompile selections" begin
     app = PrecompileWorkloads
     @test !isdefined(JutulDarcy, :JutulDarcyRun)

@@ -1285,8 +1285,8 @@ values for pressure models.
 - `inc_tol_dT=Inf`: Maximum allowable temperature change (absolute)
 
 ## GPU and parallel acceleration
-- `mode=:default`: Mode used for solving. Can be set to `:mpi` if running in MPI
-  mode together with HYPRE, PartitionedArrays and MPI in your environment.
+- `mode` defaults to the project setting (see [`set_default_mode`](@ref)). Use `:mpi` for MPI
+  with HYPRE, PartitionedArrays and MPI loaded.
   GPU/KernelAbstractions execution is selected with `:ka` (`:ka_cpu`), or a
   backend-specific mode that matches your hardware: `:ka_cuda` (for CUDA/NVIDIA
   GPUs) or `:ka_amd` for AMD GPUs. You must load the required backend for GPU
@@ -1349,7 +1349,7 @@ list a few of the most relevant entries here for convenience:
   device state. Set to `false` to evaluate these cross terms on the backend.
 """
 function setup_reservoir_simulator(case::JutulCase;
-        mode = :default,
+        mode = default_mode(),
         ka_backend = missing,
         method = :newton,
         precond = missing,

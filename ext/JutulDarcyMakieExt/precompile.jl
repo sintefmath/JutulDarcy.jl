@@ -7,7 +7,7 @@ end
 function precompile_gui()
     case = JutulDarcy.setup_mini_wellcase(:immiscible_2ph; dims = (3, 2, 2),
         nstep = 2, total_time = 120.0)
-    result = simulate_reservoir(case; info_level = -1, error_on_incomplete = true)
+    result = simulate_reservoir(case; mode = :default, info_level = -1, error_on_incomplete = true)
     backend = Makie.current_backend()
     figure = Makie.current_figure()
     try

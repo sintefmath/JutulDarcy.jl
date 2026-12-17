@@ -163,9 +163,6 @@ function simulation_kwargs(args, mode)
         value = args[key]
         isnothing(value) || (kwarg[key] = value)
     end
-    if mode != :mpi
-        get!(kwarg, :precond, :cprw)
-    end
     solver = args[:linear_solver]
     gpu = mode in (:ka_cuda, :ka_amd)
     if gpu

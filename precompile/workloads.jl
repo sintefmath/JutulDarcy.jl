@@ -156,9 +156,6 @@ const EOS_NAMES = (keys(EOS_TYPES)..., :kvalue)
 
 function precompile_compositional_case(ncomponents; split_wells = false, normalize_model = false,
         eos = :pr, water = false, thermal = false)
-    domain = get_1d_reservoir(4)
-    wells = [setup_well(domain, [1]; name = :Injector),
-        setup_well(domain, [4]; name = :Producer)]
     species = ("Methane", "n-Decane", "Ethane", "n-Propane", "n-Butane", "n-Pentane",
         "n-Hexane", "n-Heptane", "n-Octane", "n-Nonane", "n-Undecane", "n-Dodecane")
     properties = [MolecularProperty(species[mod1(i, length(species))]) for i in 1:ncomponents]
@@ -175,29 +172,19 @@ function precompile_compositional_case(ncomponents; split_wells = false, normali
         densities = (1000.0, densities...)
     end
     system = MultiPhaseCompositionalSystemLV(equation, phases; reference_densities = densities)
-    model, parameters = setup_reservoir_model(domain, system;
-        wells, extra_out = true, block_backend = true, split_wells, normalize_model, thermal)
     saturation = water ? (; ImmiscibleSaturation = 0.2) : (;)
-    state0 = setup_reservoir_state(model; Pressure = 8e6, Temperature = 320.0,
+    initial = (; Pressure = 8e6, Temperature = 320.0,
         OverallMoleFractions = fill(1 / ncomponents, ncomponents), saturation...)
     injection = zeros(ncomponents + water)
     injection[1] = 1.0
-    controls = Dict(
-        :Injector => InjectorControl(TotalRateTarget(1e-5), injection; density = 1.0, temperature = 320.0),
-        :Producer => ProducerControl(BottomHolePressureTarget(7.95e6)),
-    )
-    forces = setup_reservoir_forces(model; control = controls)
-    return JutulCase(model, [1.0], forces; state0, parameters)
+    return well_case(system, initial, injection; density = 1.0, bhp = 7.95e6, thermal, split_wells, normalize_model)
 end
 
 function precompile_storage_case(physics, thermal; normalize_model = false, split_wells = false)
-    domain = get_1d_reservoir(4)
-    wells = [setup_well(domain, [1]; name = :Injector),
-        setup_well(domain, [4]; name = :Producer)]
+    options = (;)
     if physics == :immiscible_3ph
         system = JutulDarcy.ImmiscibleSystem((AqueousPhase(), LiquidPhase(), VaporPhase());
             reference_densities = (1000.0, 750.0, 1.0))
-        options = (;)
         composition = (Saturations = [0.2, 0.7, 0.1],)
         injection = [1.0, 0.0, 0.0]
     elseif physics == :gas_water
@@ -206,7 +193,6 @@ function precompile_storage_case(physics, thermal; normalize_model = false, spli
         eos = GenericCubicEOS(mixture, SoreideWhitson(mixture))
         system = MultiPhaseCompositionalSystemLV(eos, (LiquidPhase(), VaporPhase());
             reference_densities = (1000.0, 1.0))
-        options = (;)
         composition = (OverallMoleFractions = [0.8, 0.15, 0.05],)
         injection = [0.0, 1.0, 0.0]
     else
@@ -216,12 +202,19 @@ function precompile_storage_case(physics, thermal; normalize_model = false, spli
         composition = immiscible ? (Saturations = [0.8, 0.2],) : (OverallMoleFractions = [0.8, 0.2],)
         injection = [0.0, 1.0]
     end
+    initial = (; Pressure = 1.5e7, Temperature = 325.0, composition...)
+    return well_case(system, initial, injection; density = 100.0, bhp = 1.49e7, thermal, split_wells, normalize_model, options...)
+end
+
+function well_case(system, initial, injection; density, bhp, kwarg...)
+    domain = get_1d_reservoir(4)
+    wells = [setup_well(domain, [1]; name = :Injector), setup_well(domain, [4]; name = :Producer)]
     model, parameters = setup_reservoir_model(domain, system;
-        wells, extra_out = true, block_backend = true, thermal, normalize_model, split_wells, options...)
-    state0 = setup_reservoir_state(model; Pressure = 1.5e7, Temperature = 325.0, composition...)
+        wells, extra_out = true, block_backend = true, kwarg...)
+    state0 = setup_reservoir_state(model; initial...)
     controls = Dict(
-        :Injector => InjectorControl(TotalRateTarget(1e-5), injection; density = 100.0, temperature = 320.0),
-        :Producer => ProducerControl(BottomHolePressureTarget(1.49e7)),
+        :Injector => InjectorControl(TotalRateTarget(1e-5), injection; density, temperature = 320.0),
+        :Producer => ProducerControl(BottomHolePressureTarget(bhp)),
     )
     forces = setup_reservoir_forces(model; control = controls)
     return JutulCase(model, [1.0], forces; state0, parameters)
