@@ -23,7 +23,19 @@ const COMPOSITIONAL_MODELS = (:compositional, :compositional_water,
 const MODEL_NAMES = (keys(MODEL_GROUPS)..., COMPOSITIONAL_MODELS..., :smoothers)
 const DEFAULT_CASES = ((:single_phase, false), (:immiscible_2ph, false), (:deck_spe1, false))
 
-function precompile_plan(; full = false, models = :auto, eos = :auto, components = 3)
+function component_counts(components)
+    valid(n) = n isa Integer && !(n isa Bool) && n > 0
+    if valid(components)
+        components = 1:components # Compatibility with scalar preferences.
+    end
+    if !(components isa Union{AbstractVector,Tuple}) || !all(valid, components)
+        throw(ArgumentError("components must be positive integer counts, e.g. 1:5 or [2, 5]"))
+    end
+    return unique(Int[n for n in components])
+end
+
+function precompile_plan(; full = false, models = :auto, eos = :auto, components = 1:3)
+    counts = component_counts(components)
     selected = models === :auto ? (full ? MODEL_NAMES : (:compositional,)) : models
     equations = eos === :auto ? (full ? EOS_NAMES : (:pr,)) : eos
     cases = models === :auto && !full ? DEFAULT_CASES :
@@ -32,8 +44,9 @@ function precompile_plan(; full = false, models = :auto, eos = :auto, components
             water = name in (:compositional_water, :thermal_compositional_water),
             thermal = name in (:thermal_compositional, :thermal_compositional_water))
         for name in selected if name in COMPOSITIONAL_MODELS
-        for equation in equations for ncomponents in 2:components]
-    return (; cases, compositions, olympus = :olympus in selected, smoothers = :smoothers in selected)
+        for equation in equations for ncomponents in counts if ncomponents > 1]
+    smoother_blocks = :smoothers in selected ? counts : Int[]
+    return (; cases, compositions, olympus = :olympus in selected, smoother_blocks)
 end
 
 function precompile_case(physics, thermal; normalize_model = false, split_wells = false)
@@ -63,43 +76,40 @@ function precompile_file_path(path)
     return path
 end
 
-function load_precompile_file(path; owner = JutulDarcy, split_wells = false, normalize_model = false)
+function load_precompile_file(path; split_wells = false, normalize_model = false)
     path = precompile_file_path(path)
     extension = lowercase(splitext(path)[2])
     if extension == ".jl"
-        # Include while this child module is open. Mutating Main or a closed
-        # module during package precompilation breaks incremental compilation.
-        name = gensym(:JutulDarcyWarmup)
-        scope = Core.eval(owner, :(module $name
-            include($path)
-        end))
-        case = Base.invokelatest(script_case, scope, path)
-        case isa JutulCase || throw(ArgumentError("$path must define case as a JutulCase"))
-    else
-        Base.include_dependency(path)
-        case = redirect_stdio(; stdout = devnull, stderr = devnull) do
-            load_case(path, extension; verbose = false, split_wells, normalize_model)
-        end
+        return with_script_case(case -> limit_case(case, 1), path)
+    end
+    Base.include_dependency(path)
+    case = redirect_stdio(; stdout = devnull, stderr = devnull) do
+        load_case(path, extension; verbose = false, split_wells, normalize_model)
     end
     return limit_case(case, 1)
 end
 
-function load_precompile_deck(deck; split_wells = false, normalize_model = false)
-    # Keep case setup diagnostics quiet while letting failures reach the workload handler.
-    return redirect_stdio(; stdout = devnull, stderr = devnull) do
-        load_case(deck, ".data"; verbose = false, split_wells, normalize_model)
-    end
+# During incremental compilation Julia only permits include in an open module.
+# Keep script globals available to user-defined methods until simulation finishes,
+# then release model data before Julia serializes the child module.
+function warmup_script(simulate, owner, path)
+    name = gensym(:JutulDarcyWarmup)
+    run(case) = simulate(limit_case(case, 1))
+    Core.eval(owner, :(module $name
+        try
+            $with_script_case($run, $path, @__MODULE__)
+        finally
+            Base.invokelatest($clear_script_globals!, @__MODULE__)
+        end
+    end))
+    return nothing
 end
 
-function precompile_olympus_setup(; split_wells = false, strict = true, normalize_model = false)
-    try
-        deck = JutulDarcy.GeoEnergyIO.test_input_file_path("OLYMPUS_1", "OLYMPUS_1.DATA")
-        return load_precompile_deck(deck; split_wells, normalize_model)
-    catch err
-        err isa InterruptException && rethrow()
-        @warn "OLYMPUS_1 case setup precompile workload failed" split_wells exception = (err, catch_backtrace())
-        strict && rethrow()
-        return nothing
+function clear_script_globals!(scope)
+    for key in names(scope; all = true)
+        if isdefined(scope, key) && !isconst(scope, key) && Nothing <: Core.get_binding_type(scope, key)
+            Core.setglobal!(scope, key, nothing)
+        end
     end
 end
 
@@ -213,18 +223,23 @@ function precompile_smoothers(::Val{N}, mode) where N
     return nothing
 end
 
-function precompile_simulations(mode, command; strict = true, full = false, components = 3,
-        models = :auto, eos = :auto, files = String[], owner = JutulDarcy, normalize_model = false, run_case = nothing)
+function precompile_simulations(mode, command; strict = true, full = false, components = 1:3,
+        models = :auto, eos = :auto, files = String[], owner = nothing, normalize_model = false, run_case = nothing)
     plan = precompile_plan(; full, components, models, eos)
     split_wells = mode == :mpi
     options = (; split_wells, normalize_model)
-    plan.olympus && precompile_olympus_setup(; strict, options...)
     function attempt(f, workload)
         try
             f()
         catch err
             (strict || err isa InterruptException) && rethrow()
             @warn "JutulDarcy precompilation failed" mode workload exception = (err, catch_backtrace())
+        end
+    end
+    if plan.olympus
+        attempt(:olympus_setup) do
+            path = JutulDarcy.GeoEnergyIO.test_input_file_path("OLYMPUS_1", "OLYMPUS_1.DATA")
+            load_precompile_file(path; options...)
         end
     end
     mktempdir() do dir
@@ -249,15 +264,17 @@ function precompile_simulations(mode, command; strict = true, full = false, comp
         end
         for path in files
             attempt(path) do
-                case = load_precompile_file(path; owner, options...)
-                Base.invokelatest(simulate, case)
+                if !isnothing(owner) && lowercase(splitext(path)[2]) == ".jl"
+                    warmup_script(simulate, owner, path)
+                else
+                    case = load_precompile_file(path; options...)
+                    Base.invokelatest(simulate, case)
+                end
             end
         end
-        if plan.smoothers
-            for n in 1:components
-                attempt((; smoother_block = n)) do
-                    precompile_smoothers(Val(n), split_wells ? :default : mode)
-                end
+        for n in plan.smoother_blocks
+            attempt((; smoother_block = n)) do
+                precompile_smoothers(Val(n), split_wells ? :default : mode)
             end
         end
     end

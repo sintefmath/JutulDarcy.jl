@@ -1,3 +1,13 @@
+"""
+Run DATA, AFI or Julia cases with a selected simulator backend. The Julia apps
+and standalone executables both call `run_cli`. [`set_precompile`](@ref) selects
+which simulations to warm up when Julia builds the package cache or a bundle.
+
+```julia
+using JutulDarcy.JutulDarcyRun: run_cli
+run_cli(["CASE.DATA", "--number-of-steps", "1", "--csv"], "jdrun", :default)
+```
+"""
 module JutulDarcyRun
 
 using ArgParse

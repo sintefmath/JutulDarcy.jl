@@ -83,17 +83,17 @@ function can_run_mpi_precompile()
     ))
 end
 
-function precompile_workloads()
+function precompile_workloads(; strict = false, owner = nothing)
     JutulDarcy.PRECOMPILE_MPI || return nothing
     can_run_mpi_precompile() || return nothing
     MPI.Init()
     comm = MPI.COMM_WORLD
     MPI.Comm_size(comm) == 1 || return nothing
     run_case(case, dir, name, args) = run_mpi_simulation(case, dir, name, comm, args)
-    return JutulDarcy.precompile_runner(:mpi; owner = @__MODULE__, run_case)
+    return JutulDarcy.precompile_runner(:mpi; strict, owner, run_case)
 end
 
 using PrecompileTools: @compile_workload
 @compile_workload begin
-    precompile_workloads()
+    precompile_workloads(; owner = @__MODULE__)
 end

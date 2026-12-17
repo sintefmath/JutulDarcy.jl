@@ -1,6 +1,6 @@
 using TOML
 
-function stage_app(stage, app, project, repo)
+function stage_app(stage, app, project)
     package = joinpath(stage, "app")
     mkdir(package)
     cp(joinpath(app, "src"), joinpath(package, "src"))
@@ -11,11 +11,6 @@ function stage_app(stage, app, project, repo)
         end
     end
 
-    # Julia case files can import the modeling packages in the standalone bundle.
-    runner = TOML.parsefile(joinpath(dirname(repo), "Project.toml"))
-    for table in ("deps", "compat")
-        project[table]["Jutul"] = runner[table]["Jutul"]
-    end
     open(io -> TOML.print(io, project), joinpath(package, "Project.toml"), "w")
 
     preferences_path = joinpath(app, "LocalPreferences.toml")
@@ -33,10 +28,10 @@ function write_preference_warmup(stage, package_name)
         println(io, "import JutulDarcy")
         println(io, "import ", package_name)
         print(io, """
-            JutulDarcy.precompile_workloads()
+            JutulDarcy.precompile_workloads(; strict = true)
             for name in (:JutulDarcyCUDAExt, :JutulDarcyAMDGPUExt, :JutulDarcyPartitionedArraysExt)
                 ext = Base.get_extension(JutulDarcy, name)
-                isnothing(ext) || ext.precompile_workloads()
+                isnothing(ext) || ext.precompile_workloads(; strict = true)
             end
             """)
     end

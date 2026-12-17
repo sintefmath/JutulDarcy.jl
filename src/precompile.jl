@@ -4,7 +4,7 @@ using Preferences: @load_preference
 const PRECOMPILE_MODE = Symbol(@load_preference("precompile_mode", "default"))
 const PRECOMPILE_MPI = @load_preference("precompile_mpi", false)
 const PRECOMPILE_GPU = @load_preference("precompile_gpu", false)
-const PRECOMPILE_COMPONENTS = @load_preference("precompile_components", 3)
+const PRECOMPILE_COMPONENTS = @load_preference("precompile_components", 1:3)
 const PRECOMPILE_FULL = @load_preference("precompile_full", false)
 const PRECOMPILE_NORMALIZED = @load_preference("precompile_normalized", false)
 
@@ -46,15 +46,20 @@ end
 """
     set_precompile(; mode, gpu, mpi, components, full, normalize_model, models, eos, files, launchers)
 
-Configure JutulDarcy precompilation in the active project. Omitted settings
-are unchanged. Restart Julia after changing preferences.
+Warm up representative simulations when Julia precompiles JutulDarcy.
+This populates the Julia package cache. A `jdrun-*` app uses the package
+from Julia, while a standalone executable bundles Julia and the app with
+PackageCompiler. Rebuild an executable to change its compiled workloads.
+Omitted settings are unchanged. Restart Julia after changing preferences.
 
 - `mode` selects CPU workloads (`:default`, `:ka`, `:both` or `:none`).
 - `gpu=true` also runs workloads in CUDA and AMDGPU extensions when a device
   is available. This is independent of CPU mode and defaults to false.
 - `mpi=true` enables single-rank MPI workloads in the distributed extension.
-- `components` sets the maximum compositional size (default 3, 1 disables
-  compositional cases) and the largest smoother block in the full workload.
+- `components=1:3` selects EOS component counts and smoother block sizes.
+  Use `[2, 5]` for only those sizes or `[5]` for five alone. An integer `N`
+  expands to `1:N`. Compositional cases require at least two EOS components.
+  Immiscible water is additional. Fixed cases and files keep their own sizes.
 - `full=true` adds storage, thermal, tracer, additional deck and smoother
   workloads. The default is a smaller set of flow and deck cases.
 - `models` selects families from `JutulDarcyRun.MODEL_NAMES`. Use `[]` for files only.
@@ -68,7 +73,7 @@ are unchanged. Restart Julia after changing preferences.
   variables. It does not change runtime model defaults.
 """
 function set_precompile(; mode = nothing, gpu::Union{Nothing,Bool} = nothing,
-        mpi::Union{Nothing,Bool} = nothing, components::Union{Nothing,Integer} = nothing,
+        mpi::Union{Nothing,Bool} = nothing, components = nothing,
         models = nothing, eos = nothing, files = nothing, launchers::Union{Nothing,Bool} = nothing,
         full::Union{Nothing,Bool} = nothing,
         normalize_model::Union{Nothing,Bool} = nothing)
@@ -79,8 +84,7 @@ function set_precompile(; mode = nothing, gpu::Union{Nothing,Bool} = nothing,
         push!(settings, "precompile_mode" => string(mode))
     end
     if !isnothing(components)
-        components > 0 && !(components isa Bool) || throw(ArgumentError("components must be a positive integer"))
-        push!(settings, "precompile_components" => Int(components))
+        push!(settings, "precompile_components" => JutulDarcyRun.component_counts(components))
     end
     for (name, value, choices) in (("models", models, JutulDarcyRun.MODEL_NAMES),
                                     ("eos", eos, JutulDarcyRun.EOS_NAMES))
@@ -103,21 +107,21 @@ function set_precompile(; mode = nothing, gpu::Union{Nothing,Bool} = nothing,
     return nothing
 end
 
-function precompile_runner(mode; owner = JutulDarcy, run_case = nothing, strict = false)
+function precompile_runner(mode; owner = nothing, run_case = nothing, strict = false)
     JutulDarcyRun.precompile_simulations(mode, "jdrun"; strict, run_case, owner,
         models = PRECOMPILE_MODELS, eos = PRECOMPILE_EOS, files = PRECOMPILE_FILES,
         components = PRECOMPILE_COMPONENTS, full = PRECOMPILE_FULL,
         normalize_model = PRECOMPILE_NORMALIZED)
 end
 
-function precompile_workloads()
+function precompile_workloads(; strict = false, owner = nothing)
     for mode in (:default, :ka)
         if PRECOMPILE_MODE in (mode, :both)
-            precompile_runner(mode)
+            precompile_runner(mode; strict, owner)
         end
     end
 end
 
 @compile_workload begin
-    precompile_workloads()
+    precompile_workloads(; owner = @__MODULE__)
 end

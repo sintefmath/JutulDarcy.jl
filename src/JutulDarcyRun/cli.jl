@@ -22,216 +22,89 @@ function commandline_settings(command, mode)
         add_version = true,
         autofix_names = true,
     )
-    @add_arg_table! settings begin
-        "filename"
-            help = "Eclipse .DATA deck, .AFI file, or Julia .jl script defining a JutulCase named case"
-            required = true
+    # Use the same choices for help and validation unless the backend has a
+    # more specific error handled by simulation_kwargs.
+    option(name, help; kwargs...) = add_arg_table!(settings, name, Dict{Symbol,Any}(:help => help, kwargs...))
+    function choice(name, values, help; shown = values, default = nothing)
+        option(name, help; arg_type = Symbol, metavar = choices(shown), default, range_tester = x -> x in values)
     end
+    toggle(name, help; default = nothing) = option(name, help; arg_type = Bool, metavar = "{true,false}", default)
+    flag(name, help) = option(name, help; action = :store_true)
+    function number(name, type, unit, help; valid = x -> isfinite(x) && x > 0, default = nothing)
+        option(name, help; arg_type = type, metavar = "<$unit>", range_tester = valid, default)
+    end
+
+    option("filename", "Eclipse .DATA deck, .AFI file, or Julia .jl script defining a JutulCase named case"; required = true)
 
     add_arg_group!(settings, "Linear and nonlinear solvers")
     if mode in (:default, :mpi)
-        @add_arg_table! settings begin
-            "--method"
-                help = "Nonlinear method"
-                metavar = choices(methods)
-                arg_type = Symbol
-                default = :newton
-                range_tester = x -> x in methods
-        end
+        choice("--method", methods, "Nonlinear method"; default = :newton)
     end
-    @add_arg_table! settings begin
-        "--linear-solver"
-            help = gpu ? "Krylov solver" : "Krylov solver. Default is gmres."
-            metavar = choices(linear_solvers)
-            arg_type = Symbol
-            default = gpu ? :fgmres : nothing
-            range_tester = x -> x in linear_solvers
-        "--single-precision-linear-solver"
-            help = gpu ? "Use Float32. Defaults to true with FGMRES and false with other solvers." :
-                "Use Float32 with FGMRES on CPU KA"
-            metavar = "{true,false}"
-            arg_type = Bool
-            default = gpu ? nothing : false
-        "--precond"
-            help = mode == :mpi ? "Preconditioner. Defaults to cpr for blocks of mass equations or dilu otherwise." :
-                "Preconditioner. Defaults to cprw where supported, cpr for other block systems, or dilu for scalar systems."
-            metavar = choices(filter(x -> !(gpu && x == :jacobi) && !(mode == :mpi && x == :cprw), preconditioners))
-            arg_type = Symbol
-            range_tester = x -> x in preconditioners && !(gpu && x == :jacobi)
-        "--global-smoother"
-            help = "CPR full-system smoother. Default is dilu."
-            metavar = choices(filter(!=(gpu ? :jacobi : :vendor_ilu), global_smoothers))
-            arg_type = Symbol
-            range_tester = x -> x in global_smoothers
-        "--amg-rebuild-tolerance"
-            help = "Relative pressure-matrix change needed for a scheduled full KA AMG rebuild (0 always rebuilds). Default is 0.05."
-            metavar = "<fraction>"
-            arg_type = Float64
-            range_tester = x -> x >= 0
-        "--update-type"
-            help = "KA AMG reuse on full updates. Defaults to partial_sparsity with zero rebuild tolerance and memory otherwise."
-            metavar = choices(amg_update_types)
-            arg_type = Symbol
-            range_tester = x -> x in amg_update_types
-        "--update-type-partial"
-            help = "KA AMG reuse on partial updates. Default is operators."
-            metavar = choices(amg_update_types)
-            arg_type = Symbol
-            range_tester = x -> x in amg_update_types
-        "--update-interval"
-            help = "Schedule for full CPR updates. Default is ministep."
-            metavar = choices(cpr_update_intervals)
-            arg_type = Symbol
-            range_tester = x -> x in cpr_update_intervals
-        "--update-interval-partial"
-            help = "Schedule for partial CPR updates. Default is iteration."
-            metavar = choices(cpr_update_intervals)
-            arg_type = Symbol
-            range_tester = x -> x in cpr_update_intervals
-        "--partial-update"
-            help = "Allow partial CPR updates between full updates. Default is true."
-            metavar = "{true,false}"
-            arg_type = Bool
-        "--ka-workgroupsize"
-            help = "KernelAbstractions workgroup size. Default is 256."
-            metavar = "<size>"
-            arg_type = Int
-            range_tester = x -> x > 0
-        "--rtol"
-            help = "Relative linear solver tolerance. Defaults to 0.005 for CPR or CPRW and 0.01 for standalone smoothers."
-            metavar = "<tolerance>"
-            arg_type = Float64
-            range_tester = x -> 0 < x < 1
-        "--tol-cnv"
-            help = "CNV tolerance for mass balance. Defaults to deck TUNING or $(input_default(:tol_cnv))."
-            metavar = "<tolerance>"
-            arg_type = Float64
-            range_tester = x -> isfinite(x) && x > 0
-        "--tol-mb"
-            help = "Scaled L1 mass balance tolerance. Defaults to deck TUNING or $(input_default(:tol_mb))."
-            metavar = "<tolerance>"
-            arg_type = Float64
-            range_tester = x -> isfinite(x) && x > 0
-        "--tol-dp-well"
-            help = "Well connection pressure drop tolerance in bar. Default is 0.001."
-            metavar = "<bar>"
-            arg_type = Float64
-            range_tester = x -> isfinite(x) && x > 0
-        "--tol-factor-final-iteration"
-            help = "Factor applied to tolerances on the final Newton iteration. Default is 1.0."
-            metavar = "<factor>"
-            arg_type = Float64
-            range_tester = x -> isfinite(x) && x > 0
-        "--relaxation"
-            help = "Use nonlinear solver damping. Default is false."
-            metavar = "{true,false}"
-            arg_type = Bool
-        "--max-nonlinear-iterations"
-            help = "Maximum Newton iterations before cutting a timestep. Default is 15."
-            metavar = "<iterations>"
-            arg_type = Int
-            range_tester = x -> 1 <= x <= 10000
-        "--max-timestep-cuts"
-            help = "Maximum cuts per internal timestep. Default is 25."
-            metavar = "<cuts>"
-            arg_type = Int
-            range_tester = x -> 0 <= x <= 10000
-        "--presolve-wells"
-            help = "Solve wells before each linearization. Default is false."
-            metavar = "{true,false}"
-            arg_type = Bool
-    end
+    choice("--linear-solver", linear_solvers, gpu ? "Krylov solver" : "Krylov solver. Default is gmres.";
+        default = gpu ? :fgmres : nothing)
+    toggle("--single-precision-linear-solver", gpu ?
+        "Use Float32. Defaults to true with FGMRES and false with other solvers." :
+        "Use Float32 with FGMRES on CPU KA"; default = gpu ? nothing : false)
+    allowed = gpu ? filter(!=(:jacobi), preconditioners) : preconditioners
+    choice("--precond", allowed, mode == :mpi ?
+        "Preconditioner. Defaults to cpr for blocks of mass equations or dilu otherwise." :
+        "Preconditioner. Defaults to cprw where supported, cpr for other block systems, or dilu for scalar systems.";
+        shown = mode == :mpi ? filter(!=(:cprw), allowed) : allowed)
+    choice("--global-smoother", global_smoothers, "CPR full-system smoother. Default is dilu.";
+        shown = filter(!=(gpu ? :jacobi : :vendor_ilu), global_smoothers))
+    number("--amg-rebuild-tolerance", Float64, "fraction",
+        "Relative pressure-matrix change needed for a scheduled full KA AMG rebuild (0 always rebuilds). Default is 0.05.";
+        valid = x -> x >= 0)
+    choice("--update-type", amg_update_types,
+        "KA AMG reuse on full updates. Defaults to partial_sparsity with zero rebuild tolerance and memory otherwise.")
+    choice("--update-type-partial", amg_update_types, "KA AMG reuse on partial updates. Default is operators.")
+    choice("--update-interval", cpr_update_intervals, "Schedule for full CPR updates. Default is ministep.")
+    choice("--update-interval-partial", cpr_update_intervals, "Schedule for partial CPR updates. Default is iteration.")
+    toggle("--partial-update", "Allow partial CPR updates between full updates. Default is true.")
+    number("--ka-workgroupsize", Int, "size", "KernelAbstractions workgroup size. Default is 256.")
+    number("--rtol", Float64, "tolerance",
+        "Relative linear solver tolerance. Defaults to 0.005 for CPR or CPRW and 0.01 for standalone smoothers.";
+        valid = x -> 0 < x < 1)
+    number("--tol-cnv", Float64, "tolerance", "CNV tolerance for mass balance. Defaults to deck TUNING or $(input_default(:tol_cnv)).")
+    number("--tol-mb", Float64, "tolerance", "Scaled L1 mass balance tolerance. Defaults to deck TUNING or $(input_default(:tol_mb)).")
+    number("--tol-dp-well", Float64, "bar", "Well connection pressure drop tolerance in bar. Default is 0.001.")
+    number("--tol-factor-final-iteration", Float64, "factor", "Factor applied to tolerances on the final Newton iteration. Default is 1.0.")
+    toggle("--relaxation", "Use nonlinear solver damping. Default is false.")
+    number("--max-nonlinear-iterations", Int, "iterations", "Maximum Newton iterations before cutting a timestep. Default is 15.";
+        valid = x -> 1 <= x <= 10000)
+    number("--max-timestep-cuts", Int, "cuts", "Maximum cuts per internal timestep. Default is 25."; valid = x -> 0 <= x <= 10000)
+    toggle("--presolve-wells", "Solve wells before each linearization. Default is false.")
 
     add_arg_group!(settings, "Timestepping")
-    @add_arg_table! settings begin
-        "--number-of-steps"
-            help = "Limit the number of report steps. Runs all report steps by default."
-            metavar = "<steps>"
-            arg_type = Int
-            range_tester = x -> x > 0
-        "--timesteps"
-            help = "Adaptive timestep selectors. Default is auto. Step limits and cuts still apply."
-            metavar = choices(timestep_selectors)
-            arg_type = Symbol
-            range_tester = x -> x in timestep_selectors
-        "--timesteps-target-iterations"
-            help = "Target Newton iterations for timestep selection. Default is 8."
-            metavar = "<iterations>"
-            arg_type = Int
-            range_tester = x -> x > 0
-        "--timesteps-target-ds"
-            help = "Target saturation change as a fraction (requires jdrun-hypre and auto timestepping). Disabled by default."
-            metavar = "<fraction>"
-            arg_type = Float64
-            range_tester = x -> 0 < x <= 1
-        "--initial-timestep"
-            help = "Initial timestep in days. Defaults to deck TUNING or $(input_default(:initial_dt) / si_unit(:day)) day."
-            metavar = "<days>"
-            arg_type = Float64
-            range_tester = x -> isfinite(x) && x > 0
-        "--max-timestep"
-            help = "Maximum timestep in days. Defaults to deck TUNING or $(input_default(:max_timestep) / si_unit(:day)) days."
-            metavar = "<days>"
-            arg_type = Float64
-            range_tester = x -> x > 0
-    end
+    number("--number-of-steps", Int, "steps", "Limit the number of report steps. Runs all report steps by default.")
+    choice("--timesteps", timestep_selectors, "Adaptive timestep selectors. Default is auto. Step limits and cuts still apply.")
+    number("--timesteps-target-iterations", Int, "iterations", "Target Newton iterations for timestep selection. Default is 8.")
+    number("--timesteps-target-ds", Float64, "fraction",
+        "Target saturation change as a fraction (requires jdrun-hypre and auto timestepping). Disabled by default.";
+        valid = x -> 0 < x <= 1)
+    number("--initial-timestep", Float64, "days",
+        "Initial timestep in days. Defaults to deck TUNING or $(input_default(:initial_dt) / si_unit(:day)) day.")
+    number("--max-timestep", Float64, "days",
+        "Maximum timestep in days. Defaults to deck TUNING or $(input_default(:max_timestep) / si_unit(:day)) days.";
+        valid = x -> x > 0)
 
     add_arg_group!(settings, "Input setup")
-    if gpu
-        @add_arg_table! settings begin
-            "--wells-on-device"
-                help = "Merge similar wells and evaluate them on the GPU"
-                metavar = "{true,false}"
-                arg_type = Bool
-                default = true
-        end
-    end
-    @add_arg_table! settings begin
-        "--normalize-model"
-            help = "Add missing zero-compressibility and zero-capillary laws for DATA or AFI input"
-            action = :store_true
-        "--skip-tracers"
-            help = "Skip tracer transport in Eclipse .DATA decks"
-            action = :store_true
-    end
+    gpu && toggle("--wells-on-device", "Merge similar wells and evaluate them on the GPU"; default = true)
+    flag("--normalize-model", "Add missing zero-compressibility and zero-capillary laws for DATA or AFI input")
+    flag("--skip-tracers", "Skip tracer transport in Eclipse .DATA decks")
 
     add_arg_group!(settings, "Output and printing")
-    @add_arg_table! settings begin
-        "--output-path"
-            help = "Output directory (defaults to <case>_jutul_output next to the input file)"
-            metavar = "<directory>"
-        "--vtk"
-            help = "Also export reservoir states as a ParaView VTK time series"
-            action = :store_true
-        "--csv"
-            help = "Write field, well and group summary tables in CSV/ in SI units"
-            action = :store_true
-        "--output-substates"
-            help = "Include internal timesteps in restart, summary, CSV and VTK output (single process)"
-            action = :store_true
-        "--header"
-            help = "Print the JutulDarcy logo and project links at startup"
-            metavar = "{true,false}"
-            arg_type = Bool
-            default = true
-        "--info-level"
-            help = "Simulation verbosity. Fractional levels are accepted. Use -1 for quiet."
-            metavar = "<level>"
-            arg_type = Float64
-            default = 1.0
-        "--report-level"
-            help = "Internal Jutul report detail (0 for compact statistics, 1 or higher for iteration details)"
-            metavar = "<level>"
-            arg_type = Int
-            default = 0
-            range_tester = x -> x >= 0
-        "--verbose"
-            help = "Show additional input setup information"
-            action = :store_true
-        "--print-wells"
-            help = "Print well results after simulation"
-            action = :store_true
-    end
+    option("--output-path", "Output directory (defaults to <case>_jutul_output next to the input file)"; metavar = "<directory>")
+    flag("--vtk", "Also export reservoir states as a ParaView VTK time series")
+    flag("--csv", "Write field, well and group summary tables in CSV/ in SI units")
+    flag("--output-substates", "Include internal timesteps in restart, summary, CSV and VTK output (single process)")
+    toggle("--header", "Print the JutulDarcy logo and project links at startup"; default = true)
+    number("--info-level", Float64, "level", "Simulation verbosity. Fractional levels are accepted. Use -1 for quiet.";
+        valid = x -> true, default = 1.0)
+    number("--report-level", Int, "level", "Internal Jutul report detail (0 for compact statistics, 1 or higher for iteration details)";
+        valid = x -> x >= 0, default = 0)
+    flag("--verbose", "Show additional input setup information")
+    flag("--print-wells", "Print well results after simulation")
     return settings
 end
 

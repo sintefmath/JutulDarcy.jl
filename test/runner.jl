@@ -43,7 +43,7 @@ end
         end
         @test occursin("RUNSPEC/TRACERS", read(output, String))
         case = redirect_stdio(; stdout = output, stderr = output) do
-            app.load_precompile_deck(deck)
+            app.load_precompile_file(deck)
         end
         @test case isa JutulCase
         @test isempty(read(output, String))

@@ -47,7 +47,7 @@ function build_executable(directory, argv = ARGS)
 
     withenv("JULIA_NUM_THREADS" => get(ENV, "JULIA_NUM_THREADS", "8")) do
         mktempdir() do stage
-            package = stage_app(stage, app, project, repo)
+            package = stage_app(stage, app, project)
             Pkg.activate(package) do
                 Pkg.instantiate(; allow_autoprecomp = false)
             end

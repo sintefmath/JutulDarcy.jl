@@ -4,6 +4,7 @@ version = "0.1.0"
 
 [deps]
 AMDGPU = "21141c5a-9bdb-4563-92ae-f87d6854732e"
+Jutul = "2b460a1a-8a2b-45b2-b125-b5c536396eb9"
 JutulDarcy = "82210473-ab04-4dce-b31b-11573c4f8e0a"
 
 [sources]
@@ -11,6 +12,7 @@ JutulDarcy = {path = "../../.."}
 
 [compat]
 AMDGPU = "2.11"
+Jutul = "0.5.11"
 JutulDarcy = "0.4.2"
 julia = "1.12"
 

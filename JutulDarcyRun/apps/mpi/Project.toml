@@ -4,6 +4,7 @@ version = "0.1.0"
 
 [deps]
 HYPRE = "b5ffcf37-a2bd-41ab-a3da-4bd9bc8ad771"
+Jutul = "2b460a1a-8a2b-45b2-b125-b5c536396eb9"
 JutulDarcy = "82210473-ab04-4dce-b31b-11573c4f8e0a"
 MPI = "da04e1cc-30fd-572f-bb4f-1f8673147195"
 PartitionedArrays = "5a9dfac6-5c52-46f7-8278-5e2210713be9"
@@ -13,6 +14,7 @@ JutulDarcy = {path = "../../.."}
 
 [compat]
 HYPRE = "1"
+Jutul = "0.5.11"
 JutulDarcy = "0.4.2"
 MPI = "0.20"
 PartitionedArrays = "0.5"
