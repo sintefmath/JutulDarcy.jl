@@ -18,8 +18,13 @@ function precompile_selection(value, choices, name)
     return selected
 end
 
-const PRECOMPILE_MODELS = precompile_selection(@load_preference("precompile_models", "auto"),
-    PrecompileWorkloads.MODEL_NAMES, "model")
+const PRECOMPILE_MODELS = let models = @load_preference("precompile_models", "auto")
+    # Keep existing LocalPreferences.toml files loadable after the rename.
+    if models isa AbstractVector
+        models = replace(models, "ccs" => "co2brine")
+    end
+    precompile_selection(models, PrecompileWorkloads.MODEL_NAMES, "model")
+end
 const PRECOMPILE_EOS = precompile_selection(@load_preference("precompile_eos", "auto"),
     PrecompileWorkloads.EOS_NAMES, "EOS")
 const PRECOMPILE_FILES = String.(@load_preference("precompile_files", String[]))
@@ -44,33 +49,29 @@ function set_runner_preferences(project, settings; root = pkgdir(JutulDarcy), la
 end
 
 """
-    set_precompile(; mode, gpu, mpi, components, full, normalize_model, models, eos, files, launchers)
+    set_precompile(; mode, gpu, mpi, models, eos, components, full, files, normalize_model, launchers)
 
-Warm up representative simulations when Julia precompiles JutulDarcy.
-This populates the Julia package cache. A `jdrun-*` app uses the package
-from Julia, while a standalone executable bundles Julia and the app with
-PackageCompiler. Rebuild an executable to change its compiled workloads.
-Omitted settings are unchanged. Restart Julia after changing preferences.
+Choose which simulations Julia runs when precompiling JutulDarcy.
+For example, `set_precompile(files = ["field.DATA"])` adds the first report
+step of a deck. Restart Julia after changing settings. Omitted keywords keep
+their previous values.
 
-- `mode` selects CPU workloads (`:default`, `:ka`, `:both` or `:none`).
-- `gpu=true` also runs workloads in CUDA and AMDGPU extensions when a device
-  is available. This is independent of CPU mode and defaults to false.
-- `mpi=true` enables single-rank MPI workloads in the distributed extension.
-- `components=1:3` selects EOS component counts and smoother block sizes.
-  Use `[2, 5]` for only those sizes or `[5]` for five alone. An integer `N`
-  expands to `1:N`. Compositional cases require at least two EOS components.
-  Immiscible water is additional. Fixed cases and files keep their own sizes.
-- `full=true` adds storage, thermal, tracer, additional deck and smoother
-  workloads. The default is a smaller set of flow and deck cases.
-- `models` selects families from `JutulDarcy.PrecompileWorkloads.MODEL_NAMES`. Use `[]` for files only.
-- `eos` selects any of `:pr`, `:prcorr`, `:srk`, `:rk`, `:zj` and `:kvalue`.
-  Set either selection to `:auto` to follow `full`.
-- `files` lists DATA, AFI or trusted Julia scripts defining `case`. Warmups run
-  one report step per enabled backend. Use `files=[]` to clear the list.
-- `launchers=true` also updates the bundled launcher projects and the package
-  project. This is automatic when one of those projects is active.
-- `normalize_model=true` builds the workload with normalized reservoir
-  variables. It does not change runtime model defaults.
+- `mode` selects CPU workloads. Use `:default` for the standard solver, `:ka`
+  for KernelAbstractions, `:both` for both or `:none` to skip CPU workloads.
+  Choose the solver for each actual simulation separately.
+- `gpu=true` adds CUDA or AMDGPU workloads on a working device. `mpi=true`
+  adds a single-rank MPI run. Each requires its extension to load.
+- `models` and `eos` accept a symbol or list. With `:auto`, `full=false` selects
+  a small set of examples and `full=true` selects all available choices.
+- `components` selects EOS component counts and smoother block sizes.
+  The default is `1:3`. Use `[5]` for five alone or `5` for `1:5`. EOS cases
+  start at two components. Files and fixed models keep their own sizes.
+- `files` accepts DATA, AFI and trusted Julia scripts defining `case`.
+  Use `models=[]` for files only and `files=[]` to clear the list.
+- `normalize_model=true` adds missing rock and capillary pressure laws
+  during warmup. Set this in the script itself for Julia inputs.
+- `launchers=true` shares updates across the checkout, runner and apps.
+  This is automatic in those projects. Use `false` for the active project only.
 """
 function set_precompile(; mode = nothing, gpu::Union{Nothing,Bool} = nothing,
         mpi::Union{Nothing,Bool} = nothing, components = nothing,

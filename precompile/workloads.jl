@@ -50,7 +50,7 @@ const MODEL_GROUPS = (
     olympus = ((:deck_olympus, false),),
     geothermal = ((:geothermal, true),),
     thermal = ((:deck_thermal, true),),
-    ccs = ((:co2brine_immiscible, false), (:co2brine_immiscible, true),
+    co2brine = ((:co2brine_immiscible, false), (:co2brine_immiscible, true),
            (:co2brine_kvalue, false), (:co2brine_kvalue, true)),
     gas_water = ((:gas_water, false), (:gas_water, true)),
     tracer = ((:deck_tracer, false), (:deck_thermal_tracer, true)),

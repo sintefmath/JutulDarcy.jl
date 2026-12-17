@@ -1,7 +1,5 @@
 """
-Run DATA, AFI or Julia cases with a selected simulator backend. The Julia apps
-and standalone executables both call `run_cli`. [`set_precompile`](@ref) selects
-which simulations to warm up when Julia builds the package cache or a bundle.
+Run a DATA, AFI or Julia file from Julia using the same options as the command-line apps.
 
 ```julia
 using JutulDarcyRun: run_cli

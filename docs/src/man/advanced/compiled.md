@@ -1,110 +1,125 @@
 # Precompilation, apps and executables
 
-| Choose | When you want to | What you need at run time |
-| --- | --- | --- |
-| Package precompilation | Reduce first-run compilation in Julia scripts and notebooks | Julia and your project |
-| A Julia app | Run a case from the command line with a fixed backend | Julia and the app environment |
-| A standalone executable | Distribute a simulator to another machine | The complete platform-specific bundle |
+- **Julia scripts and notebooks** — Precompile a small case if you often run
+  similar simulations in fresh Julia sessions.
+- **Command line** — Use an app to run a deck without writing a Julia script.
+- **Machines without Julia** — Build a standalone simulator and distribute the bundle.
 
-The CLI and standalone builds live in the separate `JutulDarcyRun/` package.
-Using JutulDarcy by itself needs no launcher setup. Package warmups call
-`simulate_reservoir` directly. Executable builds use the same model selections
-and also exercise the runner's solver options and output writers.
-Julia may still compile code when a simulation uses a different combination.
+## Precompile a case in Julia
 
-## Package precompilation
-
-Use [`set_precompile`](@ref) in the project where you run simulations. Restart
-Julia and load JutulDarcy again to rebuild the cache with the selected workloads.
-Omitted settings keep their previous values. When the active project is the
-JutulDarcy checkout, JutulDarcyRun or one of its apps, changes also apply to the other apps
-and future standalone builds. Use `launchers=false` to update only the active project.
+Choose a small deck with the same physics as your larger runs. In your Julia
+project, replace `field.DATA` with the path to that deck.
 
 ```julia
 using JutulDarcy
-set_precompile(mode = :both, components = [3, 7], eos = [:pr, :srk],
-    models = [:compositional, :compositional_water, :smoothers])
+set_precompile(files = ["field.DATA"])
 ```
 
-This warms up three- and seven-component fluids with and without immiscible
-water, plus smoother blocks of sizes three and seven. Use `components=1:7`
-for the whole range or `components=[7]` for seven alone. A scalar `7` still means `1:7`. Water adds a phase
-without changing the EOS component count. Decks and fixed models retain their
-own component counts.
+Restart Julia and load JutulDarcy again. Julia runs the first report step
+of the deck alongside the built-in examples. This makes precompilation slower but can
+speed up the first simulation in each new session.
 
-`mode=:default` selects the standard CPU solver and `:ka` selects
-KernelAbstractions on CPU. These choices control warmup only. Select the
-backend for each simulation separately. GPU and MPI warmups require their
-respective extensions. GPU warmup needs a functional device and MPI uses one rank.
+## Run a deck from the command line
 
-The default warms up single-phase, two-phase immiscible, SPE1 and Peng–Robinson
-cases. With automatic selections, `full=true` covers every family and EOS below.
-The cost grows with each combination of component count, EOS, model and backend.
+With Julia 1.12 or later, start at the root of the JutulDarcy checkout.
+Install the CPU app's dependencies once, then run the included example.
 
-| Selection | Cases |
+```sh
+cd JutulDarcyRun
+julia --project=apps/hypre -e 'using Pkg; Pkg.instantiate()'
+julia --project=apps/hypre -m JutulDarcyRunHYPRE ../test/data/OLYMPUS_SMALL.DATA --output-path results
+```
+
+The log, grid, restart and summary files are in `results/`. Substitute your own
+DATA, AFI or Julia file. Use `--help` for options, `--vtk` for ParaView or `--csv`
+for summary tables. Reruns replace matching files and `--csv` replaces the
+entire `CSV/` directory.
+
+For other backends, change the project and module in the commands above.
+
+| Backend | Project | Module |
+| --- | --- | --- |
+| Standard CPU solver | `apps/hypre` | `JutulDarcyRunHYPRE` |
+| KernelAbstractions on CPU | `apps/ka` | `JutulDarcyRunKA` |
+| NVIDIA GPU | `apps/cuda` | `JutulDarcyRunCUDA` |
+| AMD GPU | `apps/amdgpu` | `JutulDarcyRunAMDGPU` |
+| Distributed simulation | `apps/mpi` | `JutulDarcyRunMPI` |
+
+## Standalone reservoir simulator
+
+From `JutulDarcyRun/`, build the same CPU app with PackageCompiler.
+The optional deck argument adds its first report step to the build.
+
+```sh
+julia --project=executables -e 'using Pkg; Pkg.instantiate()'
+julia --project=executables executables/hypre/build.jl ../test/data/OLYMPUS_SMALL.DATA
+executables/hypre/build/jdrun-hypre/bin/jdrun-hypre ../test/data/OLYMPUS_SMALL.DATA --output-path results-standalone
+```
+
+Copy the entire `executables/hypre/build/jdrun-hypre/` directory to a compatible
+machine. Use `--cpu-target generic` when building for different CPUs. Check GPU
+driver and MPI compatibility if applicable. Rebuild after changing code or
+preferences, using `--output-path` to select a fresh build directory.
+
+## Fine-tune precompilation
+
+The defaults cover single-phase flow, two-phase immiscible flow, SPE1 and
+Peng–Robinson mixtures. To target a seven-component mixture with water on
+the KernelAbstractions CPU backend, use
+
+```julia
+set_precompile(mode = :ka, models = [:compositional_water], components = [7], eos = :pr)
+```
+
+Water is an additional phase. Use `[3, 7]` for two sizes or `1:7` for a range.
+Omitted options keep their values. Use `files=[]` to drop a previous deck.
+
+For a shared installation, `full=true` with `models=:auto, eos=:auto` covers
+all families and equations of state. Each combination adds compilation time.
+
+### Built-in models
+
+| `models` | Cases |
 | --- | --- |
 | `:single_phase`, `:immiscible` | Single-phase, two- and three-phase flow |
-| `:blackoil`, `:olympus` | Miniature black-oil, SPE1, SPE9 and OLYMPUS |
-| `:ccs`, `:gas_water` | Immiscible and K-value CO₂–brine, Søreide–Whitson gas–water, each with and without heat transport |
+| `:blackoil`, `:olympus` | Black-oil examples including SPE1, SPE9 and OLYMPUS |
+| `:co2brine`, `:gas_water` | CO₂–brine and Søreide–Whitson gas–water, with and without heat transport |
 | `:geothermal`, `:thermal`, `:tracer` | Geothermal, thermal deck and tracer cases |
 | `:compositional`, `:compositional_water` | Liquid and vapor, optionally with immiscible water |
-| `:thermal_compositional`, `:thermal_compositional_water` | The same choices with energy conservation |
+| `:thermal_compositional`, `:thermal_compositional_water` | The same mixtures with energy conservation |
 | `:smoothers` | ILU0, DILU and SPAI0 |
 
-The compositional EOS choices are Peng–Robinson (`:pr`), corrected Peng–Robinson
-(`:prcorr`), Soave–Redlich–Kwong (`:srk`), Redlich–Kwong (`:rk`),
-Zudkevitch–Joffe (`:zj`) and constant K-values (`:kvalue`).
+Choose one EOS or a list such as `eos=[:pr, :srk]`. Options are Peng–Robinson
+(`:pr`), corrected Peng–Robinson (`:prcorr`), Soave–Redlich–Kwong (`:srk`),
+Redlich–Kwong (`:rk`), Zudkevitch–Joffe (`:zj`) and constant K-values (`:kvalue`).
 
-To warm up just your own files, use `set_precompile(models=[], files=["field.DATA",
-"model.afi", "custom.jl"])`. Each enabled backend runs the first report step in
-temporary storage. **Only use trusted scripts.** A Julia file executes automatically
-in its own module, must assign a top-level `case = ...` of type `JutulCase`, and can
-have side effects. Keep large inputs in ordinary variables so warmup can release
-them. Constants and explicitly typed globals can persist in the package cache.
+### Use your own files
+
+To skip built-in cases and precompile only your files, use
+
+```julia
+set_precompile(models = [], files = ["field.DATA", "model.afi", "custom.jl"])
+```
+
+Only use trusted Julia scripts. They run automatically in separate modules
+and must assign a top-level `case = ...` of type `JutulCase`. Keep large inputs
+in ordinary variables. Constants and typed globals can persist in the cache.
+
+For normalized models, pass `normalize_model=true` to both `set_precompile`
+and model setup. The equivalent app flag for DATA and AFI is `--normalize-model`.
+It adds zero compressibility and zero capillary pressure only where missing.
+
+### Restore the defaults
+
+Run this and restart Julia.
+
+```julia
+set_precompile(mode = :default, gpu = false, mpi = false, full = false,
+    models = :auto, eos = :auto, components = 1:3, files = [], normalize_model = false)
+```
+
+### Keyword reference
 
 ```@docs
 set_precompile
 ```
-
-## Julia apps
-
-Use Julia 1.12 or later and start in the checkout's `JutulDarcyRun` directory.
-For example, run the KernelAbstractions app on CPU with
-
-```sh
-julia --project=apps/ka -e 'using Pkg; Pkg.instantiate()'
-julia --project=apps/ka -m JutulDarcyRunKA CASE.DATA --csv
-```
-
-The other app directories are `hypre`, `cuda`, `amdgpu` and `mpi`, with modules
-`JutulDarcyRunHYPRE`, `JutulDarcyRunCUDA`, `JutulDarcyRunAMDGPU` and
-`JutulDarcyRunMPI`. Each app selects its backend independently of the warmup settings.
-
-Apps and standalone executables accept the same arguments. Use `--help` for
-solver and output options. By default, `CASE_jutul_output` holds the DBG log and
-Eclipse grid, restart and summary files. `--vtk` adds ParaView output. A successful
-run replaces matching output files and, with `--csv`, the CSV directory.
-
-Use `--normalize-model` on DATA or AFI input to supply missing zero-compressibility
-and zero-capillary laws. Existing laws are preserved. In Julia, pass
-`normalize_model=true` to model or case setup. The DATA option `normalize`
-separately controls mole fractions.
-
-## Standalone reservoir simulator
-
-From the same directory, use PackageCompiler to bundle an app with Julia and
-its libraries. The build traces the launcher's workloads. Optional case paths
-on the build command line add one-step runs in separate Julia processes.
-A failed workload stops the build. Automatic package precompilation warns and
-continues when a workload fails.
-
-```sh
-julia --project=executables -e 'using Pkg; Pkg.instantiate()'
-julia --project=executables executables/ka/build.jl CASE.DATA
-executables/ka/build/jdrun-ka/bin/jdrun-ka CASE.DATA --csv
-```
-
-Distribute the entire bundle to machines with a compatible platform and CPU.
-GPU drivers and cluster MPI libraries must also be compatible. Rebuild after
-changing code or warmup preferences. Use `--output-path` to choose an unused
-destination for the new build.

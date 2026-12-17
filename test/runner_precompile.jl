@@ -32,7 +32,7 @@ using JutulDarcy: PrecompileWorkloads
         @test haskey(reservoir.primary_variables, :ImmiscibleSaturation) == spec.water
         @test haskey(reservoir.primary_variables, :Temperature) == spec.thermal
     end
-    selected = app.precompile_plan(models = [:ccs, :geothermal, :compositional_water],
+    selected = app.precompile_plan(models = [:co2brine, :geothermal, :compositional_water],
         eos = [:srk], components = 4)
     @test length(selected.cases) == 5
     @test length(selected.compositions) == 3

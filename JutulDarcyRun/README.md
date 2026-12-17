@@ -1,9 +1,14 @@
 # JutulDarcyRun
 
-This package provides the command-line runner and depends on the parent JutulDarcy checkout.
-From this directory, run `julia --project=. -e 'using Pkg; Pkg.test()'` to test the runner.
+Run the included example with Julia 1.12 or later from this directory.
 
-See the [JutulDarcy manual](../docs/src/man/advanced/compiled.md) for precompilation, Julia apps and standalone executables.
+```sh
+julia --project=apps/hypre -e 'using Pkg; Pkg.instantiate()'
+julia --project=apps/hypre -m JutulDarcyRunHYPRE ../test/data/OLYMPUS_SMALL.DATA --output-path results
+```
 
-Adapted from [JutulDarcyRun.jl](https://github.com/sintefmath/JutulDarcyRun.jl/tree/d4e6c6f5e7e49c5c5bef5cbf4b71c4b231147291)
-under the [MIT license](LICENSE).
+See the [user guide](../docs/src/man/advanced/compiled.md) for other backends,
+standalone builds and precompile settings.
+
+Based on [JutulDarcyRun.jl](https://github.com/sintefmath/JutulDarcyRun.jl).
+The repository's [MIT license](../LICENSE) applies here.
