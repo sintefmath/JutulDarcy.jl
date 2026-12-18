@@ -4,6 +4,7 @@ function JutulDarcy.setup_reservoir_model(afi::AFIInputFile;
         system = setup_system(afi, phases = phases),
         wells = setup_wells(afi, reservoir),
         extra_out = false,
+        normalize_model::Bool = false,
         disable_hysteresis = false,
         disable_endscale = false,
         thermal = thermal_type(afi) == :thermal,
@@ -39,6 +40,9 @@ function JutulDarcy.setup_reservoir_model(afi::AFIInputFile;
     end
     JutulDarcy.set_rock_compressibility!(model, afi)
     JutulDarcy.add_relperm_parameters!(model)
+    if normalize_model
+        JutulDarcy.normalize_reservoir_variables!(model)
+    end
     if extra_out
         retval = (model, Jutul.setup_parameters(model))
     else

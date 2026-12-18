@@ -393,6 +393,9 @@ reservoir and that facility.
 
 ## Basic model setup
 
+- `normalize_model = false` optionally adds a zero-compressibility law for constant
+  fluid volume and zero capillary pressure for multiphase flow when absent.
+
 - `wells=[]`: Vector of wells (e.g. from [`setup_well`](@ref)) that are to be
   used in the model. Each well must have a unique name.
 - `facility_system=nothing`: System for the well controllers and surface
@@ -514,6 +517,7 @@ low values can lead to slow convergence.
 
 """
 function setup_reservoir_model(reservoir::DataDomain, system::JutulSystem;
+        normalize_model::Bool = false,
         wells = [],
         tracers = [],
         secondary_scheme = :fused,
@@ -641,6 +645,13 @@ function setup_reservoir_model(reservoir::DataDomain, system::JutulSystem;
         warm_newton = warm_newton
     )
 
+    if normalize_model
+        parameters = copy(parameters)
+        if haskey(parameters, :Reservoir)
+            parameters[:Reservoir] = copy(parameters[:Reservoir])
+        end
+        normalize_reservoir_variables!(rmodel; parameters = get(parameters, :Reservoir, nothing))
+    end
     if extra_outputs isa Bool
         if extra_outputs
             for k in keys(rmodel.secondary_variables)
@@ -800,6 +811,7 @@ function setup_reservoir_model(reservoir::Union{DataDomain, Missing, Nothing}, m
         wells = [],
         extra_out = false,
         thermal = model_is_thermal(model_template),
+        normalize_model::Bool = false,
         reservoir_only = missing,
         parameters = missing,
         kwarg...
@@ -869,6 +881,7 @@ function setup_reservoir_model(reservoir::Union{DataDomain, Missing, Nothing}, m
     # Copy over variables and parameters from the template model
     rmodel = reservoir_model(model)
     transfer_variables_and_parameters!(rmodel, rmodel_template)
+    normalize_model && normalize_reservoir_variables!(model)
 
     if length(wells) > 0
         # Rule:
@@ -911,7 +924,8 @@ function setup_reservoir_model(reservoir::Union{DataDomain, Missing, Nothing}, m
         prm = setup_parameters(model)
         if !ismissing(parameters)
             for (k, v) in parameters[:Reservoir]
-                prm[:Reservoir][k] = deepcopy(v)
+                key = normalize_model && k == :FluidVolume ? :StaticFluidVolume : k
+                prm[:Reservoir][key] = deepcopy(v)
             end
         end
         retval = (model, prm)
@@ -1199,7 +1213,7 @@ these settings. Later TUNING changes in the schedule are ignored.
   Typical options are `:bicgstab`, `:fgmres` or `:gmres` Can alternatively pass
   a linear solver instance.
 - `precond=:cprw`: preconditioner for iterative solver. For larger problems, CPR
-  variants are recommended. `:cprw` is the default for most configurations. In
+  variants are recommended. Scalar systems use the system smoother alone. In
   order of strength and cost:
      - `:cprw` CPRW with ILU(0) second stage. Faster for problems with wells
      (strong preconditioner)
@@ -1271,8 +1285,8 @@ values for pressure models.
 - `inc_tol_dT=Inf`: Maximum allowable temperature change (absolute)
 
 ## GPU and parallel acceleration
-- `mode=:default`: Mode used for solving. Can be set to `:mpi` if running in MPI
-  mode together with HYPRE, PartitionedArrays and MPI in your environment.
+- `mode` defaults to the project setting (see [`JutulDarcy.set_default_mode`](@ref)). Use `:mpi` for MPI
+  with HYPRE, PartitionedArrays and MPI loaded.
   GPU/KernelAbstractions execution is selected with `:ka` (`:ka_cpu`), or a
   backend-specific mode that matches your hardware: `:ka_cuda` (for CUDA/NVIDIA
   GPUs) or `:ka_amd` for AMD GPUs. You must load the required backend for GPU
@@ -1335,7 +1349,7 @@ list a few of the most relevant entries here for convenience:
   device state. Set to `false` to evaluate these cross terms on the backend.
 """
 function setup_reservoir_simulator(case::JutulCase;
-        mode = :default,
+        mode = default_mode(),
         ka_backend = missing,
         method = :newton,
         precond = missing,
@@ -1405,7 +1419,10 @@ function setup_reservoir_simulator(case::JutulCase;
         else
             has_groups = false
         end
-        if is_multimodel && is_newton && is_csr && is_single_node && has_groups && !is_tracer
+        # CPR requires a block Jacobian. For scalar cells use the system smoother alone.
+        if degrees_of_freedom_per_entity(rmodel, Cells()) == 1
+            precond = :ilu0
+        elseif is_multimodel && is_newton && is_csr && is_single_node && has_groups && !is_tracer
             precond = :cprw
         else
             precond = :cpr
@@ -3617,6 +3634,23 @@ function transfer_variables_and_parameters!(new_model,
     return new_model
 end
 
+function normalize_reservoir_variables!(model; parameters = nothing)
+    reservoir = reservoir_model(model)
+    if haskey(reservoir.parameters, :FluidVolume)
+        set_rock_compressibility!(reservoir; compressibility = 0.0)
+        if !isnothing(parameters) && haskey(parameters, :FluidVolume)
+            parameters[:StaticFluidVolume] = pop!(parameters, :FluidVolume)
+        end
+    end
+    nph = number_of_phases(reservoir.system)
+    if nph > 1 && isnothing(Jutul.get_variable(reservoir, :CapillaryPressure; throw = false))
+        regions = reservoir_regions(reservoir, :satnum)
+        pc = SimpleCapillaryPressure(ntuple(_ -> nothing, nph - 1); regions)
+        Jutul.set_secondary_variables!(reservoir; CapillaryPressure = pc)
+    end
+    return model
+end
+
 function set_rock_compressibility!(model::MultiModel; kwarg...)
     set_rock_compressibility!(reservoir_model(model); kwarg...)
     return model
@@ -3625,7 +3659,7 @@ end
 function set_rock_compressibility!(model; reference_pressure = 1*si_unit(:atm), compressibility = 1e-10)
     pv = LinearlyCompressiblePoreVolume(reference_pressure = reference_pressure, expansion = compressibility)
     param = Jutul.get_parameters(model)
-    if !haskey(param, :StaticPoreVolume)
+    if haskey(param, :FluidVolume)
         static = param[:FluidVolume]
         delete!(param, :FluidVolume)
         param[:StaticFluidVolume] = static

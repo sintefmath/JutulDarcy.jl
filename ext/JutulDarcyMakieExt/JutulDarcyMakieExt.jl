@@ -8,4 +8,7 @@ module JutulDarcyMakieExt
     include("faults.jl")
     include("summary.jl")
     include("historymatch.jl")
+    if JutulDarcy.PRECOMPILE_GUI
+        include("precompile.jl")
+    end
 end

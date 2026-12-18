@@ -1150,6 +1150,7 @@ end
 Set up a [`Jutul.JutulCase`](@ref) from a MRST-exported .mat file.
 """
 function setup_case_from_mrst(casename;
+        normalize_model::Bool = false,
         wells = :simple,
         backend = :csr,
         block_backend = true,
@@ -1186,6 +1187,7 @@ function setup_case_from_mrst(casename;
     res_context, = Jutul.select_contexts(backend, block_backend = block_backend, minbatch = minbatch, nthreads = nthreads)
     model, param_res = model_from_mat(G, data_domain, mrst_data, res_context)
     init = init_from_mat(mrst_data, model, param_res)
+    normalize_model && normalize_reservoir_variables!(model; parameters = param_res)
 
     is_comp = model isa CompositionalModel
     rhoS = reference_densities(model.system)
@@ -1554,13 +1556,14 @@ Additional input arguments are passed onto, [`setup_case_from_mrst`](@ref),
 applicable.
 """
 function simulate_mrst_case(fn;
+        normalize_model::Bool = false,
         extra_outputs::Vector{Symbol} = [:Saturations],
         output_path = nothing,
         backend = :csr,
-        mode = :default,
+        mode = default_mode(),
         nthreads = Threads.nthreads(),
         minbatch = 1000,
-        split_wells = false,
+        split_wells = mode == :mpi,
         write_mrst = false,
         write_output = true,
         ds_max = 0.2,
@@ -1603,6 +1606,7 @@ function simulate_mrst_case(fn;
     block_backend = linear_solver != :direct && linear_solver != :lu
     if is_data
         case, deck = setup_case_from_data_file(fn,
+            normalize_model = normalize_model,
             block_backend = block_backend,
             include_data = true,
             backend = backend,
@@ -1621,6 +1625,7 @@ function simulate_mrst_case(fn;
         mrst_data = deck
     else
         case, mrst_data = setup_case_from_mrst(fn,
+            normalize_model = normalize_model,
             block_backend = block_backend,
             steps = steps,
             backend = backend,
@@ -1730,9 +1735,9 @@ function simulate_mrst_case(fn;
             jutul_message("MRST model", "Model set up. Skipping simulation as do_sim = false.")
         end
     end
-    if mode != :default
+    if do_sim && mode != :default
         return result
-    elseif legacy_output
+    elseif !do_sim || legacy_output
         setup = (case = case, sim = sim, config = cfg, mrst = mrst_data)
         return (states, reports, output_path, setup)
     else

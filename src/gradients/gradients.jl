@@ -15,7 +15,7 @@ The objective is summed up for all steps.
 function reservoir_sensitivities(case::JutulCase, objective;
         sim_arg = DEFAULT_OPTIMIZER_SIMULATOR_ARG,
         info_level = 0,
-        mode = :default,
+        mode = default_mode(),
         kwarg...
     )
     result = simulate_reservoir(case; mode = mode, sim_arg..., info_level = info_level)

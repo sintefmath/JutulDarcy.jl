@@ -50,6 +50,16 @@ jobs:
       # - uses: julia-actions/julia-uploadcoveralls@v1
       #  env:
       #    COVERALLS_TOKEN: ${{ secrets.COVERALLS_TOKEN }}
+  runner:
+    name: JutulDarcyRun
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v2
+      - run: julia --project=JutulDarcyRun -e 'using Pkg; Pkg.test()'
   mpi:
     name: MPI (2 ranks)
     runs-on: ubuntu-latest

@@ -16,6 +16,8 @@
 
 JutulDarcy.jl is a toolkit for building, running and interacting with reservoir simulation models written in Julia. The software covers Darcy-scale subsurface flow with wells (CO2 sequestration, geothermal reservoirs, gas/H2 storage, oil/gas fields) using the [Jutul.jl](https://github.com/sintefmath/Jutul.jl) framework for differentiable programming developed by the [Applied Computational Science group](https://www.sintef.no/en/digital/departments-new/applied-mathematics/applied-computational-sciences/) at [SINTEF Digital](https://www.sintef.no/en/digital/).
 
+See the [user guide](https://sintefmath.github.io/JutulDarcy.jl/dev/man/advanced/compiled/) to precompile a case, run a deck from the command line or build a standalone simulator.
+
 ## Key features
 
 JutulDarcy is a general purpose porous media simulator toolkit with high performance written in Julia. It is fully differentiable with respect to forces and discretization parameters. The package contains utilities for building, plotting, running and analysing models. Extensive [validation examples](https://sintefmath.github.io/JutulDarcy.jl/dev/man/validation) provide comparison to other solvers.

@@ -1,7 +1,6 @@
 module JutulDarcyPartitionedArraysExt
     using Jutul, JutulDarcy
     using TimerOutputs
-    using PrecompileTools
     # Specific dependencies
     using PartitionedArrays, MPI, HYPRE
     using LinearAlgebra
@@ -209,29 +208,27 @@ module JutulDarcyPartitionedArraysExt
         return (cpr, preconditioners)
     end
 
+    function can_run_mpi_precompile()
+        MPI.Finalized() && return false
+        MPI.Initialized() && return MPI.Comm_size(MPI.COMM_WORLD) == 1
+        # An uninitialized compiler worker can inherit a rank's launcher environment.
+        return !any(key -> haskey(ENV, key), (
+            "OMPI_COMM_WORLD_RANK", "PMI_RANK", "PMIX_RANK", "MPI_LOCALRANKID",
+            "MV2_COMM_WORLD_RANK", "SLURM_PROCID",
+        ))
+    end
+
+    function precompile_workloads(; kwarg...)
+        JutulDarcy.PRECOMPILE_MPI || return nothing
+        can_run_mpi_precompile() || return nothing
+        MPI.Init()
+        comm = MPI.COMM_WORLD
+        MPI.Comm_size(comm) == 1 || return nothing
+        return JutulDarcy.precompile_workloads(:mpi; kwarg...)
+    end
+
+    using PrecompileTools: @compile_workload
     @compile_workload begin
-    #     targets = [(true, :csc), (true, :csr)]
-    #     # MPI, trivial partition
-    #     JutulDarcy.precompile_darcy_multimodels(targets,
-    #         dims = (4, 1, 1),
-    #         default_linsolve = false,
-    #         setuparg = (
-    #             mode = :mpi,
-    #             precond = :ilu0
-    #             ),
-    #         split_wells = true
-    #     )
-    #     # Native PArray, non-trivial partition
-    #     JutulDarcy.precompile_darcy_multimodels(targets,
-    #         dims = (4, 1, 1),
-    #         default_linsolve = false,
-    #         setuparg = (
-    #             mode = :parray,
-    #             parray_arg = (np = 2, ),
-    #             precond = :ilu0
-    #             ),
-    #         split_wells = true
-    #     )
+        precompile_workloads(; owner = @__MODULE__)
     end
 end
-

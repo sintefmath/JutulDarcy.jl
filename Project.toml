@@ -41,11 +41,12 @@ PartitionedArrays = "5a9dfac6-5c52-46f7-8278-5e2210713be9"
 
 [extensions]
 JutulDarcyAMGXExt = "AMGX"
-JutulDarcyAMDGPUExt = "AMDGPU"
-JutulDarcyCUDAExt = "CUDA"
-JutulDarcyMakieExt = "Makie"
+JutulDarcyAMDGPUExt = ["Jutul", "AMDGPU"]
+JutulDarcyCUDAExt = ["Jutul", "CUDA"]
+# Load JutulMakieExt before precompiling the reservoir viewer.
+JutulDarcyMakieExt = ["Jutul", "Makie"]
 JutulDarcyMetalExt = "Metal"
-JutulDarcyPartitionedArraysExt = ["PartitionedArrays", "MPI", "HYPRE"]
+JutulDarcyPartitionedArraysExt = ["Jutul", "PartitionedArrays", "MPI", "HYPRE"]
 
 [compat]
 Adapt = "4"

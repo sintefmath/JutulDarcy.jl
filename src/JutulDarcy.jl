@@ -261,22 +261,7 @@ module JutulDarcy
     # CSP11 benchmark cases
     include("CSP11/CSP11.jl")
 
-
-    @compile_workload begin
-        try
-            precompile_darcy_multimodels()
-            # We run a tiny MRST case to precompile the .MAT file loading
-            # spe1_path = joinpath(pathof(JutulDarcy), "..", "..", "test", "mrst", "spe1.mat")
-            # if isfile(spe1_path)
-            #     simulate_mrst_case(spe1_path, info_level = -1, verbose = false)
-            # end
-            # Precompile a DATA file workflow
-            spe1_path_data = GeoEnergyIO.test_input_file_path("SPE1", "SPE1.DATA")
-            if isfile(spe1_path_data)
-                simulate_data_file(spe1_path_data, info_level = -1)
-            end
-        catch e
-            @warn "Precompilation failure: $e"
-        end
-    end
+    include("precompile/workloads.jl")
+    include("precompile.jl")
+    export set_precompile
 end # module
