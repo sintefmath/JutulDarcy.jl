@@ -23,113 +23,65 @@ function Base.show(io::IO, d::MatrixFromFractureFlowCT)
     print(io, "MatrixFromFractureFlowCT ($n connections)")
 end
 
+"""
+    update_cross_term_in_entity!(out, i,
+    state_t, state0_t,
+    state_s, state0_s,
+    model_t, model_s,
+    ct::MatrixFromFractureFlowCT, eq, dt, ldisc = local_discretization(ct, i))
+
+Update the component mass flux from a matrix cell into a fracture cell. The
+matrix and fracture are both porous media with the same system, so the
+connection is treated as a two-point connection between the matrix cell (left,
+in the matrix state) and the fracture cell (right, in the fracture state). The
+fluxes are computed with the same two-point functions as over internal faces of
+the reservoir ([`two_point_potential_differences`](@ref) and
+[`two_point_component_mass_fluxes!`](@ref)), which gives the same upwinding of
+properties and secondary variables as within each domain for any fluid system.
+Diffusion is not included.
+"""
 function update_cross_term_in_entity!(out, i,
     state_t, state0_t,
     state_s, state0_s, 
     model_t, model_s,
     ct::MatrixFromFractureFlowCT, eq, dt, ldisc = local_discretization(ct, i))
-    
-    conn = cross_term_matrix_fracture_get_conn(ct, i, state_s, state_t)
-    sys = model_t.system
-    nph = number_of_phases(sys)
-    @inbounds begin 
-        for ph in 1:nph
-            out[ph] = matrix_fracture_phase_mass_flux(conn, state_t, state_s, ph)
-        end
+
+    tpfa, upw, T, gΔz = fracture_matrix_connection(ct, i, state_t, state_s)
+    dpot = two_point_potential_differences(state_t, state_s, model_t, tpfa, T, gΔz)
+    q = zero(Jutul.flux_vector_type(eq, Val(eltype(out))))
+    q = two_point_component_mass_fluxes!(q, state_t, state_s, model_t, upw, dpot)
+    for c in eachindex(q)
+        out[c] = q[c]
     end
     return out
 end
 
-function cross_term_matrix_fracture_get_conn(ct, i, state_f, state_m)
-    @inbounds begin 
+"""
+    fracture_matrix_connection(ct, i, state_m, state_f)
+
+Two-point discretization of connection `i` of a matrix-fracture cross term, with
+the matrix cell to the left and the fracture cell to the right, together with
+the transmissibility and gravity difference of the connection. Only the matrix
+permeability multiplier applies to the connection.
+"""
+@inline function fracture_matrix_connection(ct, i, state_m, state_f)
+    @inbounds begin
         matrix_cell = ct.matrix_cells[i]
         fracture_cell = ct.fracture_cells[i]
         T = state_f.FractureMatrixTransmissibility[i]
-        if haskey(state_f, :FractureMatrixThermalConductivity)
-            T_th = state_f.FractureMatrixThermalConductivity[i]
-        else
-            T_th = missing
+        gΔz = state_f.FractureMatrixGravityDifference[i]
+        if haskey(state_m, :PermeabilityMultiplier)
+            T *= state_m.PermeabilityMultiplier[matrix_cell]
         end
-        gdz = state_f.FractureMatrixGravityDifference[i]
-        p_m = state_m.Pressure
-        p_f = state_f.Pressure
-        dp = p_f[fracture_cell] - p_m[matrix_cell]
     end
-    # Wrap the key connection data in tuple for easy extension later
-    conn = (
-        dp = dp,
-        T = T,
-        T_th = T_th,
-        gdz = gdz,
-        matrix = matrix_cell,
-        fracture = fracture_cell
-    )
-    return conn
+    tpfa = TPFA(matrix_cell, fracture_cell, 1)
+    upw = SPU(matrix_cell, fracture_cell)
+    return (tpfa, upw, T, gΔz)
 end
 
-function matrix_fracture_phase_mass_flux(conn, state_m, state_f, ph)
-    # ψ is pressure difference from reservoir to well. If it is negative, we are injecting into the reservoir.
-    ψ = matrix_fracture_phase_potential_difference(conn, state_m, state_f, ph)
-    if ψ < 0
-        cf = conn.fracture
-        # Fracture -> Matrix
-        if haskey(state_f, :PhaseMassMobilities)
-            ρλ = state_f.PhaseMassMobilities[ph, cf]
-        else
-            ρ = state_f.PhaseMassDensities[ph, cf]
-            λ = state_f.PhaseMobilities[ph, cf]
-            ρλ = ρ*λ
-        end
-    else
-        cm = conn.matrix
-        # Matrix -> Fracture
-        if haskey(state_m, :PhaseMassMobilities)
-            ρλ = state_m.PhaseMassMobilities[ph, cm]
-        else
-            ρ = state_m.PhaseMassDensities[ph, cm]
-            λ = state_m.PhaseMobilities[ph, cm]
-            ρλ = ρ*λ
-        end
-    end
-    return ρλ*ψ
-end
-
-function matrix_fracture_phase_potential_difference(conn, state_m, state_f, ix)
-    dp = conn.dp
-    T = conn.T
-    T, dp = Base.promote(T, dp)
-    if haskey(state_m, :PermeabilityMultiplier)
-        K_mul = state_m[:PermeabilityMultiplier][conn.matrix]
-        T *= K_mul
-    end
-    if conn.gdz != 0.0
-        if haskey(state_f, :ConnectionPressureDrop)
-            dp += state_f.ConnectionPressureDrop[conn.fracture]
-        else
-            ρ_m = state_m.PhaseMassDensities[ix, conn.matrix]
-            if haskey(state_f, :PhaseMassDensities)
-                ρ_f = state_f.PhaseMassDensities[ix, conn.fracture]
-                ρ = 0.5*(ρ_m + ρ_f)
-            else
-                ρ = ρ_m
-            end
-            dp += ρ*conn.gdz
-
-        end
-    end
-    return -T*dp
-end
-
-function Jutul.subcrossterm(ct::MatrixFromFractureFlowCT, ctp, m_t, m_s, map_res::Jutul.FiniteVolumeGlobalMap, map_frac::Jutul.FiniteVolumeGlobalMap, partition)
-    mc = ct.matrix_cells[ctp]
-    fc = ct.fracture_cells[ctp]
-    T = ct.connection_strength[ctp]
-    gdz = ct.gravity_potential[ctp]
-
-    mc_local = map(c -> Jutul.local_cell(c, map_res), mc)
-    fc_local = map(c -> Jutul.local_cell(c, map_frac), fc)
-
-    return MatrixFromFractureFlowCT(mc_local, fc_local, T, gdz)
+function Jutul.subcrossterm(ct::MatrixFromFractureFlowCT, ctp, m_t, m_s, map_res::Jutul.FiniteVolumeGlobalMap, ::Jutul.TrivialGlobalMap, partition)
+    mc, fc = matrix_fracture_subcrossterm_cells(ct, map_res)
+    return MatrixFromFractureFlowCT(mc, fc)
 end
 
 struct MatrixFromFractureThermalCT{I<:AbstractVector, T<:AbstractVector} <: AbstractMatrixFromFractureCT
@@ -146,83 +98,57 @@ function Base.show(io::IO, d::MatrixFromFractureThermalCT)
     print(io, "MatrixFromFractureThermalCT ($n connections)")
 end
 
+"""
+    update_cross_term_in_entity!(out, i,
+    state_t, state0_t,
+    state_s, state0_s,
+    model_t, model_s,
+    ct::MatrixFromFractureThermalCT, eq, dt, ldisc = local_discretization(ct, i))
+
+Update the energy flux from a matrix cell into a fracture cell, using the same
+two-point energy flux as over internal faces of the reservoir
+([`two_point_energy_flux`](@ref)), with the matrix state on the left and the
+fracture state on the right. The conductive part uses the fracture-matrix thermal
+conductivity of the connection, which includes both rock and fluid.
+"""
 function update_cross_term_in_entity!(out, i,
     state_t, state0_t,
     state_s, state0_s, 
     model_t, model_s,
     ct::MatrixFromFractureThermalCT, eq, dt, ldisc = local_discretization(ct, i))
-    
-    conn = cross_term_matrix_fracture_get_conn(ct, i, state_s, state_t)
-    sys = model_t.system
-    nph = number_of_phases(sys)
-    qh = matrix_fracture_thermal_flux(conn, state_t, state_s, nph)
-    if eq isa ConservationLaw{:TotalEnergy}
-        qh += matrix_fracture_potential_energy_flux(conn, state_t, state_s, nph)
-    end
-    out[] = qh
+
+    tpfa, upw, T, gΔz = fracture_matrix_connection(ct, i, state_t, state_s)
+    T_th = state_s.FractureMatrixThermalConductivity[i]
+    dpot = two_point_potential_differences(state_t, state_s, model_t, tpfa, T, gΔz)
+    mass_fluxes = two_point_phase_mass_fluxes(state_t, state_s, model_t, upw, dpot)
+    out[] = two_point_energy_flux(state_t, state_s, model_t, tpfa, upw, mass_fluxes, T_th, nothing, eq)
     return out
 end
 
-
-function matrix_fracture_thermal_flux(conn, state_m, state_f, nph)
-    
-    # Get connection properties
-    cf = conn.fracture
-    cm = conn.matrix
-    Λ = conn.T_th
-    # Compute conductive heat flux
-    T_m = state_m.Temperature[cm]
-    T_f = state_f.Temperature[cf]
-    ΔT = T_f - T_m
-    qh = -Λ*ΔT
-    # Add advective heat flux
-    h_m = state_m.FluidEnthalpy
-    h_f = state_f.FluidEnthalpy
-    @inbounds for ph in 1:nph
-        qm = matrix_fracture_phase_mass_flux(conn, state_m, state_f, ph)
-        if qm < 0
-            # Fracture -> Matrix
-            h = h_f[ph, cf]
-        else
-            # Matrix -> Fracture
-            h = h_m[ph, cm]
-        end
-        qh += qm*h
-    end
-
-    return qh
-    
+function Jutul.subcrossterm(ct::MatrixFromFractureThermalCT, ctp, m_t, m_s, map_res::Jutul.FiniteVolumeGlobalMap, ::Jutul.TrivialGlobalMap, partition)
+    mc, fc = matrix_fracture_subcrossterm_cells(ct, map_res)
+    return MatrixFromFractureThermalCT(mc, fc)
 end
 
-function matrix_fracture_potential_energy_flux(conn, state_m, state_f, nph)
-    cf = conn.fracture
-    cm = conn.matrix
-    q = 0
-    @inbounds for ph in 1:nph
-        qm = matrix_fracture_phase_mass_flux(conn, state_m, state_f, ph)
-        if qm < 0
-            # Fracture -> Matrix
-            Φ = state_f.UnitPotentialEnergy[cf]
-        else
-            # Matrix -> Fracture
-            Φ = state_m.UnitPotentialEnergy[cm]
+"""
+    matrix_fracture_subcrossterm_cells(ct, map_res)
+
+Matrix and fracture cells of a matrix-fracture cross term for a subdomain of the
+reservoir with global map `map_res`. The fracture model is included as a whole
+in a subdomain (as wells are), so all connections are kept in their original
+order: the connection parameters of the fracture model are indexed by
+connection. Only the matrix cells are renumbered, and these must all be interior
+cells of the subdomain.
+"""
+function matrix_fracture_subcrossterm_cells(ct::AbstractMatrixFromFractureCT, map_res::Jutul.FiniteVolumeGlobalMap)
+    mc = map(ct.matrix_cells) do c
+        c_l = get(map_res.global_to_local, c, nothing)
+        if isnothing(c_l) || isnothing(Jutul.interior_cell(c_l, map_res))
+            error("Matrix cell $c connected to a fracture is not an interior cell of the subdomain. All matrix cells connected to fractures must be in the same subdomain as the fractures.")
         end
-        q += qm*Φ
+        c_l
     end
-    return q
-end
-
-function Jutul.subcrossterm(ct::MatrixFromFractureThermalCT, ctp, m_t, m_s, map_res::Jutul.FiniteVolumeGlobalMap, map_frac::Jutul.FiniteVolumeGlobalMap, partition)
-    mc = ct.matrix_cells[ctp]
-    fc = ct.fracture_cells[ctp]
-    T = ct.connection_strength[ctp]
-    T_th = ct.connection_strength_thermal[ctp]
-    gdz = ct.gravity_potential[ctp]
-
-    mc_local = map(c -> Jutul.local_cell(c, map_res), mc)
-    fc_local = map(c -> Jutul.local_cell(c, map_frac), fc)
-
-    return MatrixFromFractureThermalCT(mc_local, fc_local, T, T_th, gdz)
+    return (mc, copy(ct.fracture_cells))
 end
 
 struct FracturesFromWellFlowCT{I<:AbstractVector} <: AbstractReservoirFromWellCT

@@ -176,6 +176,11 @@ The function performs the following steps:
 5. Adjusts matrix cell volumes to subtract the fracture volume contribution.
 6. Adds the fracture model and DFM cross-terms to the `MultiModel`.
 
+The matrix and fracture models use the same system, and the fracture-matrix
+connections use the same flux functions as the internal faces of the reservoir.
+Any fluid system supported by `setup_reservoir_model` (e.g. immiscible,
+black-oil, compositional or geothermal) can therefore be used.
+
 # Arguments
 - `matrix::DataDomain`: the matrix reservoir domain.
 - `fractures::DataDomain`: the fracture domain, typically created by
@@ -193,9 +198,6 @@ sub-models with the appropriate DFM cross-terms.
 """
 function setup_fractured_reservoir_model(matrix::DataDomain, fractures::DataDomain, system::Union{JutulSystem, Symbol};
     wells=[], kwarg...)
-
-    system isa ImmiscibleSystem || system == :geothermal || error(
-        "DFM currently supports only Immiscible and :geothermal fluid systems.")
 
     fmc = JutulDarcy.FractureMatrixConnection()
     if haskey(fractures, :matrix_faces)

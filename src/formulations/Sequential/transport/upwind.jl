@@ -129,6 +129,11 @@ function JutulDarcy.phase_upwind(upw, m::AbstractMatrix, phase::Integer, q::Mult
     return MultiPotential(new_pot)
 end
 
+function JutulDarcy.two_point_upwind(upw::SPU, F, x_l, x_r, q::MultiPotential)
+    new_pot = map(p -> JutulDarcy.two_point_upwind(upw, F, x_l, x_r, p), q.potentials)
+    return MultiPotential(new_pot)
+end
+
 function collapse_potentials(x::MultiPotential)
     return sum(x.potentials)
 end
