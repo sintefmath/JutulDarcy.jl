@@ -10,13 +10,6 @@ function check_solver_layout(case, mode, args)
     return nothing
 end
 
-# Let simulator setup select CPR or CPRW for coupled systems.
-function case_preconditioner(case, kwarg)
-    haskey(kwarg, :precond) && return kwarg[:precond]
-    reservoir = JutulDarcy.reservoir_model(case)
-    return degrees_of_freedom_per_entity(reservoir, Cells()) == 1 ? :dilu : missing
-end
-
 function run_serial_case(path, extension, output_dir, name, mode, args; kwarg)
     return with_run_log(output_dir, name, path; header = args[:header]) do
         case = load_case(path, extension; verbose = args[:verbose], split_wells = kwarg[:method] == :nldd,
@@ -41,11 +34,10 @@ function run_simulation(case::JutulCase, output_dir, name, mode, args; kwarg = s
             end
         end
     end
-    precond = case_preconditioner(case, kwarg)
     mkpath(output_dir)
     mktempdir(output_dir) do scratch
         native = mkdir(joinpath(scratch, "jutul"))
-        result = simulate_reservoir(case; output_path = native, merge_wells = false, kwarg..., precond)
+        result = simulate_reservoir(case; output_path = native, merge_wells = false, kwarg...)
         publish_output(result, case, scratch, output_dir, name, args)
     end
     return nothing

@@ -40,7 +40,9 @@ function JutulDarcy.setup_reservoir_model(afi::AFIInputFile;
     end
     JutulDarcy.set_rock_compressibility!(model, afi)
     JutulDarcy.add_relperm_parameters!(model)
-    normalize_model && JutulDarcy.normalize_reservoir_variables!(model)
+    if normalize_model
+        JutulDarcy.normalize_reservoir_variables!(model)
+    end
     if extra_out
         retval = (model, Jutul.setup_parameters(model))
     else

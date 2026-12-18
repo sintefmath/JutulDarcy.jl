@@ -1,15 +1,9 @@
 module PrecompileWorkloads
 
 import Jutul
-import ..JutulDarcy
 using Jutul: JutulCase, ParallelCSRContext
-using ..JutulDarcy: setup_case_from_afi, setup_case_from_data_file, simulate_reservoir
-using ..JutulDarcy: get_1d_reservoir, setup_well, setup_reservoir_model,
-    setup_reservoir_state, setup_reservoir_forces, MultiPhaseCompositionalSystemLV,
-    AqueousPhase, LiquidPhase, VaporPhase, InjectorControl, ProducerControl, TotalRateTarget,
-    BottomHolePressureTarget
-using ..JutulDarcy.MultiComponentFlash: GenericCubicEOS, MolecularProperty, MultiComponentMixture,
-    SoreideWhitson, PengRobinson, PengRobinsonCorrected, SoaveRedlichKwong, RedlichKwong, ZudkevitchJoffe, KValuesEOS
+using ..JutulDarcy
+using MultiComponentFlash
 
 function load_case(path, extension; verbose, split_wells, include_tracers = true, normalize_model = false)
     if extension == ".data"

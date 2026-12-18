@@ -11,8 +11,7 @@ module JutulDarcyRun
 using ArgParse
 using JutulDarcy.StandardOutput: write_summary_csv
 using FileWatching.Pidfile: mkpidlock
-using Jutul: Cells, JacobiPreconditioner, JutulCase, MultiModel,
-    degrees_of_freedom_per_entity, is_cell_major,
+using Jutul: JacobiPreconditioner, JutulCase, MultiModel, is_cell_major,
     jutul_message, matrix_layout, si_unit
 using Jutul: export_mesh_vtu, physical_representation
 using JutulDarcy: simulate_reservoir, write_standard_output

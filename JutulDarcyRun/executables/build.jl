@@ -22,7 +22,7 @@ function build_settings()
             help = "Bundle lazy dependency artifacts as well, including optional datasets"
             action = :store_true
         "cases"
-            help = "Paths to .DATA, .AFI, or .jl cases for precompilation"
+            help = "Zero or more space-separated .DATA, .AFI or .jl paths, e.g. field.DATA model.jl"
             nargs = '*'
     end
     return settings

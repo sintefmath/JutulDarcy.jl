@@ -1213,7 +1213,7 @@ these settings. Later TUNING changes in the schedule are ignored.
   Typical options are `:bicgstab`, `:fgmres` or `:gmres` Can alternatively pass
   a linear solver instance.
 - `precond=:cprw`: preconditioner for iterative solver. For larger problems, CPR
-  variants are recommended. `:cprw` is the default for most configurations. In
+  variants are recommended. Scalar systems use the system smoother alone. In
   order of strength and cost:
      - `:cprw` CPRW with ILU(0) second stage. Faster for problems with wells
      (strong preconditioner)
@@ -1285,7 +1285,7 @@ values for pressure models.
 - `inc_tol_dT=Inf`: Maximum allowable temperature change (absolute)
 
 ## GPU and parallel acceleration
-- `mode` defaults to the project setting (see [`set_default_mode`](@ref)). Use `:mpi` for MPI
+- `mode` defaults to the project setting (see [`JutulDarcy.set_default_mode`](@ref)). Use `:mpi` for MPI
   with HYPRE, PartitionedArrays and MPI loaded.
   GPU/KernelAbstractions execution is selected with `:ka` (`:ka_cpu`), or a
   backend-specific mode that matches your hardware: `:ka_cuda` (for CUDA/NVIDIA
@@ -1419,7 +1419,10 @@ function setup_reservoir_simulator(case::JutulCase;
         else
             has_groups = false
         end
-        if is_multimodel && is_newton && is_csr && is_single_node && has_groups && !is_tracer
+        # CPR requires a block Jacobian. For scalar cells use the system smoother alone.
+        if degrees_of_freedom_per_entity(rmodel, Cells()) == 1
+            precond = :ilu0
+        elseif is_multimodel && is_newton && is_csr && is_single_node && has_groups && !is_tracer
             precond = :cprw
         else
             precond = :cpr

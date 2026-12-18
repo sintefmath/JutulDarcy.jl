@@ -32,9 +32,9 @@ end
 using PrecompileTools: @compile_workload
 @compile_workload begin
     try
-        precompile_gui()
+        JutulDarcy.check_precompile_warnings(precompile_gui)
     catch err
-        err isa InterruptException && rethrow()
+        (JutulDarcy.strict_precompile() || err isa InterruptException) && rethrow()
         @warn "JutulDarcy GUI precompilation failed" exception = (err, catch_backtrace())
     end
 end

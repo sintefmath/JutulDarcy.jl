@@ -4,11 +4,11 @@ using PrecompileTools.Preferences: Preferences, @load_preference
 default_mode() = Symbol(@load_preference("default_mode", "default"))
 
 """
-    set_default_mode(mode)
+    JutulDarcy.set_default_mode(mode)
 
 Set the simulation mode for the active project. For example, use
-`set_default_mode(:ka)` for KernelAbstractions on CPU and
-`set_default_mode(:default)` to restore the standard solver.
+`JutulDarcy.set_default_mode(:ka)` for KernelAbstractions on CPU and
+`JutulDarcy.set_default_mode(:default)` to restore the standard solver.
 An explicit `mode` takes precedence. This does not change precompile
 workloads or the backend selected by a command-line app.
 """
@@ -72,7 +72,7 @@ their previous values.
 
 - `mode` selects CPU workloads. Use `:default` for the standard solver, `:ka`
   for KernelAbstractions, `:both` for both or `:none` to skip CPU workloads.
-  Use [`set_default_mode`](@ref) to select the solver for simulations.
+  Use [`JutulDarcy.set_default_mode`](@ref) to select the solver for simulations.
 - `gpu=true` adds CUDA or AMDGPU workloads on a working device. `mpi=true`
   adds a single-rank MPI run. Each requires its extension to load.
 - `gui=true` precompiles the reservoir, summary, well and field viewers when
@@ -124,8 +124,27 @@ function set_precompile(; mode = nothing, gpu::Union{Nothing,Bool} = nothing,
     return nothing
 end
 
-function precompile_workloads(mode; strict = false, kwarg...)
-    PrecompileWorkloads.precompile_simulations(mode; PRECOMPILE_OPTIONS..., strict, kwarg...)
+strict_precompile() = lowercase(get(ENV, "CI", "false")) in ("true", "1")
+
+# A workload can finish successfully even if a solver or input reader logs a warning.
+# Only check the workload's own logs, leaving the process-wide logger untouched.
+function check_precompile_warnings(f)
+    if !strict_precompile()
+        return f()
+    end
+    io = IOBuffer()
+    logger = Base.CoreLogging.SimpleLogger(io, Base.CoreLogging.Warn)
+    result = Base.CoreLogging.with_logger(f, logger)
+    if position(io) > 0
+        error("Warnings or errors during JutulDarcy precompilation:\n", String(take!(io)))
+    end
+    return result
+end
+
+function precompile_workloads(mode; strict = strict_precompile(), kwarg...)
+    check_precompile_warnings() do
+        PrecompileWorkloads.precompile_simulations(mode; PRECOMPILE_OPTIONS..., strict, kwarg...)
+    end
 end
 
 function precompile_workloads(; kwarg...)

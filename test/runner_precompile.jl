@@ -2,7 +2,8 @@ using Test, JutulDarcy, Jutul
 using JutulDarcy: PrecompileWorkloads
 
 @testset "Project simulation mode" begin
-    @test_throws ArgumentError set_default_mode(:both)
+    @test :set_default_mode ∉ names(JutulDarcy)
+    @test_throws ArgumentError JutulDarcy.set_default_mode(:both)
     case = JutulDarcy.setup_mini_wellcase(:immiscible_2ph; nstep = 1)
     function context(; kwarg...)
         sim, _ = setup_reservoir_simulator(case; info_level = -1, kwarg...)
@@ -14,10 +15,10 @@ using JutulDarcy: PrecompileWorkloads
         cp(Base.active_project(), project)
         try
             Base.set_active_project(project)
-            set_default_mode(:ka)
+            JutulDarcy.set_default_mode(:ka)
             @test context() isa Jutul.KernelAbstractionsContext
             @test context(mode = :default) isa Jutul.ParallelCSRContext
-            set_default_mode(:default)
+            JutulDarcy.set_default_mode(:default)
             @test context() isa Jutul.ParallelCSRContext
         finally
             Base.set_active_project(previous)
@@ -112,6 +113,18 @@ end
             normalize_model = true, run_case = record)
         @test seen == [3, 4]
         @test_throws ArgumentError app.load_precompile_file(missing_case)
+        function failed_workload()
+            JutulDarcy.precompile_workloads(:default; models = [], files = [missing_case])
+        end
+        withenv("CI" => "true") do
+            @test_throws ArgumentError failed_workload()
+            warn_only(case, dir, mode) = @warn "warmup warning"
+            @test_throws "warmup warning" JutulDarcy.precompile_workloads(:default;
+                models = [], files = [script], run_case = warn_only)
+        end
+        withenv("CI" => nothing) do
+            @test_logs (:warn, "JutulDarcy precompilation failed") failed_workload()
+        end
         @test_throws ArgumentError app.precompile_simulations(:default;
             strict = true, models = [], files = [missing_case], run_case = record)
         @test_logs (:warn, "JutulDarcy precompilation failed") app.precompile_simulations(
@@ -166,6 +179,11 @@ end
         @test haskey(vars, :CapillaryPressure) == normalized
         @test !all(iszero, vars[:FluidVolume].expansion)
     end
+end
+
+@testset "Single-phase precompilation" begin
+    @test isnothing(JutulDarcy.precompile_workloads(:default; strict = true,
+        models = [:single_phase], files = []))
 end
 
 @testset "Simulator construction ($mode)" for mode in (:default, :ka)

@@ -21,15 +21,15 @@ speed up the first simulation in each new session.
 
 ## Choose the default simulation mode
 
-Use `set_default_mode` to remember a solver for the active Julia project.
+Use `JutulDarcy.set_default_mode` to remember a solver for the active Julia project.
 The change applies immediately.
 
 ```julia
 using JutulDarcy
-set_default_mode(:ka)                    # KernelAbstractions on CPU
+JutulDarcy.set_default_mode(:ka)         # KernelAbstractions on CPU
 simulate_reservoir(case)                 # Uses :ka
 simulate_reservoir(case; mode = :default) # Override for one run
-set_default_mode(:default)               # Restore the standard solver
+JutulDarcy.set_default_mode(:default)    # Restore the standard solver
 ```
 
 Use `set_precompile(mode = :ka)` separately to warm up that solver.
@@ -37,36 +37,62 @@ Command-line apps select their own backend.
 
 ## Run a deck from the command line
 
-With Julia 1.12 or later, start at the root of the JutulDarcy checkout.
-Install the CPU app's dependencies once, then run the included example.
+### Install from GitHub
 
-```sh
-cd JutulDarcyRun
-julia --project=apps/hypre -e 'using Pkg; Pkg.instantiate()'
-julia --project=apps/hypre -m JutulDarcyRunHYPRE ../test/data/OLYMPUS_SMALL.DATA --output-path results
+With Julia 1.12 or later, install the CPU app directly from the repository URL.
+
+```julia
+using Pkg
+Pkg.Apps.develop(url = "https://github.com/sintefmath/JutulDarcy.jl.git",
+    subdir = "JutulDarcyRun/apps/hypre")
 ```
 
-The log, grid, restart and summary files are in `results/`. Substitute your own
-DATA, AFI or Julia file. Use `--help` for options, `--vtk` for ParaView or `--csv`
-for summary tables. Reruns overwrite matching files only. Use a fresh output
+`Pkg.Apps.develop` keeps the whole repository so the app can load JutulDarcy
+and JutulDarcyRun from the same checkout. Add Julia's app directory
+(`~/.julia/bin` by default) to your shell's `PATH` if needed. Then run
+
+```sh
+jdrun-hypre --help
+jdrun-hypre field.DATA --output-path results
+```
+
+Replace `field.DATA` with your DATA, AFI or Julia file. The log, grid, restart
+and summary files go in `results/`. Use `--vtk` for ParaView or `--csv` for
+summary tables. Reruns overwrite matching files only. Use a fresh output
 directory to keep tables from different runs separate.
 
-For other backends, change the project and module in the commands above.
+To install another backend, use its subdirectory in the same Julia command.
+Each app has its own shell command.
 
-| Backend | Project | Module |
+| Backend | Repository subdirectory | Installed command |
 | --- | --- | --- |
-| Standard CPU solver | `apps/hypre` | `JutulDarcyRunHYPRE` |
-| KernelAbstractions on CPU | `apps/ka` | `JutulDarcyRunKA` |
-| NVIDIA GPU | `apps/cuda` | `JutulDarcyRunCUDA` |
-| AMD GPU | `apps/amdgpu` | `JutulDarcyRunAMDGPU` |
-| Distributed simulation | `apps/mpi` | `JutulDarcyRunMPI` |
+| Standard CPU solver | `JutulDarcyRun/apps/hypre` | `jdrun-hypre` |
+| KernelAbstractions on CPU | `JutulDarcyRun/apps/ka` | `jdrun-ka` |
+| NVIDIA GPU | `JutulDarcyRun/apps/cuda` | `jdrun-cuda` |
+| AMD GPU | `JutulDarcyRun/apps/amdgpu` | `jdrun-amdgpu` |
+| Distributed simulation | `JutulDarcyRun/apps/mpi` | `jdrun-mpi` |
+
+### Install from a local checkout
+
+To edit the code or try the bundled example, clone the repository and install
+the app from its directory. Keep the checkout in place while using the app.
+
+```sh
+git clone https://github.com/sintefmath/JutulDarcy.jl.git
+cd JutulDarcy.jl
+julia -e 'using Pkg; Pkg.Apps.develop(path = "JutulDarcyRun/apps/hypre")'
+jdrun-hypre test/data/OLYMPUS_SMALL.DATA --output-path results
+```
 
 ## Standalone reservoir simulator
 
-From `JutulDarcyRun/`, build the same CPU app with PackageCompiler.
-The optional deck argument adds its first report step to the build.
+Start at the root of the local checkout above. Install the build dependencies
+and use PackageCompiler to build the CPU app. After the backend name, pass
+zero or more space-separated paths to DATA, AFI or Julia cases. The build
+runs the first report step of each case.
 
 ```sh
+cd JutulDarcyRun
 julia --project=executables -e 'using Pkg; Pkg.instantiate()'
 julia --project=executables executables/build.jl hypre ../test/data/OLYMPUS_SMALL.DATA
 executables/hypre/build/jdrun-hypre/bin/jdrun-hypre ../test/data/OLYMPUS_SMALL.DATA --output-path results-standalone
@@ -146,6 +172,6 @@ set_precompile(mode = :default, gpu = false, mpi = false, gui = false, full = fa
 ### Keyword reference
 
 ```@docs
-set_default_mode
+JutulDarcy.set_default_mode
 set_precompile
 ```

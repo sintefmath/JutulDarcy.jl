@@ -64,8 +64,12 @@ end
         @test config[:linear_solver].preconditioner.variant == :cprw
     end
     single = JutulDarcy.setup_mini_wellcase(:single_phase; nstep = 1, block_backend = true)
-    @test JutulDarcyRun.case_preconditioner(single, options(:ka)) == :dilu
-    @test JutulDarcyRun.case_preconditioner(single, options(:ka, "--precond", "ilu0")) == :ilu0
+    for mode in (:ka, :default)
+        _, config = setup_reservoir_simulator(single; options(mode)...)
+        @test config[:linear_solver].preconditioner.config isa Jutul.KAPreconditioners.DILU
+        _, config = setup_reservoir_simulator(single; options(mode, "--precond", "jacobi")...)
+        @test config[:linear_solver].preconditioner isa Jutul.JacobiPreconditioner
+    end
     tracer = JutulDarcy.PrecompileWorkloads.precompile_case(:deck_tracer, false)
     csc = JutulDarcy.setup_mini_wellcase(:immiscible_2ph; nstep = 1, backend = :csc)
     for input in (tracer, csc)
