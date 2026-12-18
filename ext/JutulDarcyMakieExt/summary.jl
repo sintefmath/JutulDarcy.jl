@@ -233,6 +233,7 @@ function JutulDarcy.plot_summary_impl(arg...;
     row_menu, = label_menu(top_menu_grid[1, 1], collect(range(1, max(rows, 5))), "Number of rows", default = string(rows))
     col_menu, = label_menu(top_menu_grid[1, 2], collect(range(1, max(cols, 5))), "Number of columns", default = string(cols))
 
+    plot_boxes = []
     lineoptions = collect(range(0.0, 8.0, 17))
     push!(lineoptions, linewidth)
     unique!(lineoptions)
