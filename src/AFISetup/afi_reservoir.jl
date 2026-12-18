@@ -54,11 +54,23 @@ function setup_mesh_afi(afi::AFIInputFile, mesh::Missing)
         tops = get(pg, "PillarTops", missing)
 
         dcp = pg["CellDoubleProperty"]
+        icp = pg["CellIntegerProperty"]
         if ismissing(tops) && haskey(dcp, "CELL_TOP_DEPTH")
             tops = dcp["CELL_TOP_DEPTH"]
         end
         if !ismissing(tops)
             tops = tops[1:nx*ny]
+        end
+        akey = "ACTIVE_CELL_FLAG"
+        if haskey(icp, akey)
+            actnum = icp[akey]
+        elseif haskey(dcp, akey)
+            actnum = dcp[akey]
+        else
+            actnum = [true for _ in 1:prod(cartdims)]
+        end
+        if eltype(actnum) != Bool
+            actnum = actnum .> 0
         end
         grid = Dict(
             "cartDims" => cartdims,
@@ -66,6 +78,7 @@ function setup_mesh_afi(afi::AFIInputFile, mesh::Missing)
             "DYV" => dy,
             "DZV" => dz,
             "TOPS" => tops,
+            "ACTNUM" => actnum
         )
         mesh = mesh_from_grid_section(grid)
     end
@@ -217,13 +230,20 @@ function setup_reservoir_domain_afi(d::AFIInputFile, mesh;
         right = Int[]
         trans_nnc = Float64[]
         # global_to_local = afi_to_jutul_cell_map(d, mesh)
+        lookup = Dict{Int, Int}()
+        for (i, c) in enumerate(mesh.cell_map)
+            lookup[c] = i
+        end
         for (k, conn) in pairs(allconn)
             if haskey(conn, "table")
                 tab = conn["table"]
-                for (c1, c2, t) in zip(tab["Cell1"], tab["Cell2"], tab["Transmissibility"])
-                    # TODO: Is this global or local indexing?
-                    # push!(left, global_to_local[c1])
-                    # push!(right, global_to_local[c2])
+                for (c1_g, c2_g, t) in zip(tab["Cell1"], tab["Cell2"], tab["Transmissibility"])
+                    c1 = get(lookup, c1_g, missing)
+                    c2 = get(lookup, c2_g, missing)
+                    if ismissing(c1) || ismissing(c2)
+                        println("NNC for $c1_g ($c1), $c2_g ($c2) connects inactive cell(s), skipping.")
+                        continue
+                    end
                     push!(left, c1)
                     push!(right, c2)
                     push!(trans_nnc, t)
