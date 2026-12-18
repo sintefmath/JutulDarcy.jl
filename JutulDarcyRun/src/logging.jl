@@ -63,8 +63,9 @@ function with_run_log(run, output_dir, name, input; header = false)
                         end
                     end
                 finally
-                    closewrite(out)
-                    closewrite(err)
+                    # On macOS closewrite can attempt socket shutdown on a pipe.
+                    close(out.in)
+                    close(err.in)
                     wait(out_task)
                     wait(err_task)
                 end
