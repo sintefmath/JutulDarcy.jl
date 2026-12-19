@@ -1369,14 +1369,14 @@ function reservoir_domain(data_file::AbstractDict;
     nnc = get(grid, "NNC", nothing)
     if !isnothing(nnc)
         to_active_ix = zeros(Int, nx*ny*nz)
-        to_active_ix[active] = eachindex(active)
+        to_active_ix[active_ix] = eachindex(active_ix)
         function cell_index(i, j, k)
-            ix = ijk_to_linear(i, j, k, cartdims)
+            ix = GeoEnergyIO.CornerPointGrid.ijk_to_linear(i, j, k, cartdims)
             aix = to_active_ix[ix]
             return aix
         end
 
-        if length(nnc_entry) > 0
+        if length(nnc) > 0
             T_nnc = Float64[]
             N_nnc = Tuple{Int, Int}[]
             for nnc_entry in nnc
@@ -1437,12 +1437,6 @@ function reservoir_domain(data_file::AbstractDict;
     end
     if any(isfinite, tran_override)
         domain[:transmissibility_override, Faces()] = tran_override
-    end
-    if haskey(grid, "NNC")
-        nnc = grid["NNC"]
-        if length(nnc) > 0
-            domain[:nnc, nothing] = nnc
-        end
     end
     edit = get(data_file, "EDIT", Dict())
     if haskey(grid, "DEPTH")
