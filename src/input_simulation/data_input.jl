@@ -330,6 +330,7 @@ function setup_case_from_parsed_data(datafile;
             end
             if k == :Reservoir
                 set_deck_specialization!(submodel, rs, props, domain[:satnum], oil, water, gas)
+                set_deck_jfunc!(submodel, datafile)
             end
         end
     end
