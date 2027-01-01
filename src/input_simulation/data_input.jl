@@ -2294,7 +2294,13 @@ function parse_control_steps(runspec, props, schedule, sys)
         set_active_controls!(active_controls, controls)
         if found_time
             push!(all_compdat, deepcopy(compdat))
-            push!(all_controls, deepcopy(controls))
+            step_controls = deepcopy(controls)
+            for (name, ctrl) in controls
+                if ctrl isa DisabledControl && status[name] == "STOP"
+                    step_controls[name] = stopped_well_control(active_controls[name])
+                end
+            end
+            push!(all_controls, step_controls)
             step_limits = Dict(name => apply_deck_group_limits(lim, get(group_specs, name, nothing)) for (name, lim) in limits)
             push!(all_limits, deepcopy(step_limits))
             push!(all_status, deepcopy(status))
@@ -2974,6 +2980,18 @@ function apply_weltarg!(controls, limits, wk)
     end
     return (controls, limits)
 end
+
+"""
+    stopped_well_control(ctrl)
+
+Control for a well with the `STOP` flag. The well is closed at the surface, but
+remains connected to the reservoir: The surface rate is zero and the bottom hole
+pressure follows the reservoir. A well with the `SHUT` flag is isolated from the
+reservoir and uses `DisabledControl` instead. So does a stopped well that has not
+been open yet.
+"""
+stopped_well_control(ctrl) = replace_target(ctrl, TotalRateTarget(0.0))
+stopped_well_control(ctrl::DisabledControl) = ctrl
 
 function apply_welopen!(controls, compdat, wk, controls_if_active)
     name, flag, I, J, K, first_num, last_num = wk
