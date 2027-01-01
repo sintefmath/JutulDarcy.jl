@@ -957,6 +957,65 @@ function set_deck_pc!(vars, param, sys, props; kwarg...)
     end
 end
 
+"""
+    set_deck_jfunc!(model, datafile)
+
+Scale the capillary pressure in each cell if the `GRID` section has the `JFUNC`
+keyword. The saturation tables then hold the dimensionless Leverett J-function:
+
+    pc = J(S) * surface_tension * porosity^alpha / permeability^beta
+"""
+function set_deck_jfunc!(model, datafile)
+    grid = get(datafile, "GRID", nothing)
+    if isnothing(grid) || !haskey(grid, "JFUNC") || !haskey(model.secondary_variables, :CapillaryPressure)
+        return model
+    end
+    phases = get_phases(model.system)
+    has_water = AqueousPhase() in phases
+    has_gas = VaporPhase() in phases
+    if !(LiquidPhase() in phases)
+        throw(ArgumentError("JFUNC is only supported for models with an oil phase."))
+    end
+    jphases, st_ow, st_og, alpha, beta, direction = grid["JFUNC"]
+    domain = model.data_domain
+    porosity = domain[:porosity]
+    K = domain[:permeability]
+    if K isa AbstractVector
+        K = reshape(K, 1, :)
+    end
+    # Diagonal entries of scalar, diagonal and symmetric full tensor storage
+    diagonal = Dict(1 => (1, 1, 1), 2 => (1, 2, 2), 3 => (1, 2, 3), 6 => (1, 4, 6))[size(K, 1)]
+    md = si_unit(:milli)*si_unit(:darcy)
+    nc = number_of_cells(domain)
+    scaling = ones(number_of_phases(model.system) - 1, nc)
+    for c in 1:nc
+        kx, ky, kz = (K[i, c] for i in diagonal)
+        if direction == "XY"
+            k = (kx + ky)/2
+        elseif direction == "X"
+            k = kx
+        elseif direction == "Y"
+            k = ky
+        else
+            k = kz
+        end
+        # The permeability exponent applies to values in mD. Limit the value to
+        # avoid an infinite capillary pressure in impermeable cells.
+        factor = porosity[c]^alpha/(max(k/md, 1e-6)^beta*sqrt(md))
+        if has_water && jphases != "GAS"
+            scaling[1, c] = st_ow*factor
+        end
+        if has_gas && jphases != "WATER"
+            scaling[end, c] = st_og*factor
+        end
+    end
+    pc = model.secondary_variables[:CapillaryPressure]
+    domain[:capillary_pressure_scaling, Cells()] = scaling
+    set_secondary_variables!(model, CapillaryPressure = ScaledCapillaryPressure(pc.pc, pc.regions, Val(:assembled)))
+    set_parameters!(model, CapillaryPressureScaling = CapillaryPressureScaling())
+    return model
+end
+
 function set_deck_relperm!(vars, param, sys, runspec, props; kwarg...)
     kr = deck_relperm(runspec, props; kwarg...)
     vars[:RelativePermeabilities] = kr

@@ -872,9 +872,14 @@ function parse_state0_equil(model, datafile; normalize = :sum, cell_nz = 1)
 
         sat = init[:Saturations]
         pcval = zeros(eltype(sat), nph-1, nc)
-        update_pc!(pcval, pc, model, sat, 1:nc)
         pressure_eql = init[:EquilibriationPressures]
-        pc_scale = ones(eltype(sat), nph-1, nc)
+        if haskey(model.data_domain, :capillary_pressure_scaling)
+            # Already scaled, for example by JFUNC
+            pc_scale = convert(Matrix{eltype(sat)}, copy(model.data_domain[:capillary_pressure_scaling]))
+        else
+            pc_scale = ones(eltype(sat), nph-1, nc)
+        end
+        update_capillary_pressure!(pcval, pc, model, sat, pc_scale, 1:nc)
         for i in 1:nc
             sw_i = sw[i]
             pc_actual = pcval[1, i]
@@ -886,7 +891,7 @@ function parse_state0_equil(model, datafile; normalize = :sum, cell_nz = 1)
             end
             # p_o + pc_ow = p_w
             # -> p_w - p_o = pc_ow
-            pc_scale[1, i] = pc_eql/pc_actual
+            pc_scale[1, i] *= pc_eql/pc_actual
         end
         model.secondary_variables[:CapillaryPressure] = ScaledCapillaryPressure(pc.pc, regions = pc.regions)
         model.parameters[:CapillaryPressureScaling] = CapillaryPressureScaling()

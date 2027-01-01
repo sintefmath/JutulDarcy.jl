@@ -21,6 +21,7 @@ end
 @testitem "Rel. Perm." tags = [:ci_properties, :properties, :relperm, :initialization] begin
     include("relperm.jl")
     include("initialization_scaling.jl")
+    include("jfunc.jl")
 end
 
 @testitem "Capillary pressure" tags = [:ci_properties, :properties, :capillary] begin
