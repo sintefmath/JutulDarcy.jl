@@ -621,15 +621,7 @@ function parse_state0_equil(model, datafile; normalize = :sum, cell_nz = 1)
                     pc = []
                     for (i, f) in enumerate(pc_functions)
                         f = table_by_region(f, sreg)
-                        s = copy(f.X)
-                        cap = copy(f.F)
-                        if s[1] < 0
-                            s = s[2:end]
-                            cap = cap[2:end]
-                        end
-                        ix = unique(i -> cap[i], 1:length(cap))
-                        s = s[ix]
-                        cap = cap[ix]
+                        s, cap = invertible_capillary_table(f)
                         push!(pc, (s = s, pc = cap))
                     end
                 else
@@ -1083,6 +1075,7 @@ function determine_saturations(depths, contacts, pressures;
         end
     else
         offset = 1
+        pc_interp = []
         for ph in 1:nph
             if ph != ref_ix
                 s, pc_pair = pc[offset]
@@ -1090,6 +1083,7 @@ function determine_saturations(depths, contacts, pressures;
                 pc_min = minimum(pc_pair)
                 I = get_1d_interpolator(pc_pair, s, constant_dx = false)
                 I_pc = get_1d_interpolator(s, pc_pair, constant_dx = false)
+                push!(pc_interp, I_pc)
                 s_pcmax = s[findfirst(isequal(pc_max), pc_pair)]
                 has_pc = norm(pc_pair, 2) > 1e-8
                 for i in eachindex(depths)
@@ -1135,7 +1129,25 @@ function determine_saturations(depths, contacts, pressures;
             sat_i = view(sat, :, i)
             sat_tot = sum(sat_i)
             s_fill = 1 - sat_tot
-            if s_fill < 0
+            if s_fill < 0 && nph == 3 && ref_ix == 2
+                # Water and gas transition zones overlap and the oil vanishes.
+                # Use the gas-water equilibrium instead of the two separate
+                # equilibria against the (missing) oil phase.
+                scale_w = ismissing(pc_scaling) ? 1.0 : pc_scaling[1, i]
+                scale_g = ismissing(pc_scaling) ? 1.0 : pc_scaling[2, i]
+                pc_w = sw -> scale_w*pc_interp[1](sw)
+                pc_g = sg -> scale_g*pc_interp[2](sg)
+                sw = gas_water_equilibrium_saturation(pc_w, pc_g,
+                    pressures[3, i] - pressures[1, i],
+                    max(s_min[1][i], 1 - s_max[3][i]), min(s_max[1][i], 1 - s_min[3][i]))
+                sg = 1 - sw
+                sat[1, i] = sw
+                sat[2, i] = 0.0
+                sat[3, i] = sg
+                sat_pc[1, i] = pc_w(sw)
+                sat_pc[3, i] = pc_g(sg)
+                mobile_phase[i] = ifelse(sg > s_min[3][i], 3, 1)
+            elseif s_fill < 0
                 push!(bad_cells, i)
                 sat[ref_ix, i] = 0.0
                 for j in axes(sat, 1)
@@ -1150,6 +1162,66 @@ function determine_saturations(depths, contacts, pressures;
         end
     end
     return (sat, sat_pc, mobile_phase)
+end
+
+"""
+    invertible_capillary_table(f)
+
+Get saturations and capillary pressures with unique pressures from the
+interpolator `f`. Tables are extended with constant values at both ends. Keep the
+point where the curve leaves the first constant part, and the point where it
+reaches the last one, so that the curve between them is not changed.
+"""
+function invertible_capillary_table(f)
+    s = copy(f.X)
+    cap = copy(f.F)
+    if s[1] < 0
+        s = s[2:end]
+        cap = cap[2:end]
+    end
+    start = findfirst(x -> x != cap[1], cap)
+    if !isnothing(start)
+        s = s[start-1:end]
+        cap = cap[start-1:end]
+    end
+    ix = unique(i -> cap[i], 1:length(cap))
+    return (s[ix], cap[ix])
+end
+
+"""
+    gas_water_equilibrium_saturation(pc_w, pc_g, dp, sw_min, sw_max)
+
+Find the water saturation where `pc_g(1 - sw) - pc_w(sw) = dp` in a cell with
+water and gas, but no oil. Here `pc_w(sw) = p_w - p_o`, `pc_g(sg) = p_g - p_o`
+and `dp = p_g - p_w`. The left hand side does not increase with `sw`. The value
+is limited to `[sw_min, sw_max]` if there is no solution in that interval.
+"""
+function gas_water_equilibrium_saturation(pc_w, pc_g, dp, sw_min, sw_max)
+    residual(sw) = pc_g(1 - sw) - pc_w(sw) - dp
+    lo, hi = sw_min, sw_max
+    if lo >= hi || Jutul.value(residual(lo)) <= 0
+        return lo
+    elseif Jutul.value(residual(hi)) >= 0
+        return hi
+    end
+    # Bisection on values, as the tables can be flat in parts of the interval
+    a, b = Jutul.value(lo), Jutul.value(hi)
+    for _ in 1:60
+        mid = (a + b)/2
+        if Jutul.value(residual(mid)) > 0
+            a = mid
+        else
+            b = mid
+        end
+    end
+    sw = (a + b)/2
+    # A final Newton update gives the correct derivatives for AD types
+    h = 1e-8
+    slope = Jutul.value(residual(sw + h) - residual(sw - h))/(2*h)
+    if slope < 0
+        sw = clamp(sw - residual(sw)/slope, lo, hi)
+    end
+    return sw
 end
 
 function current_phase_index(z, depths; reverse = true)
@@ -1257,15 +1329,7 @@ function equilibriate_phase_pressures_and_saturations(model::SimulationModel, de
             pc = []
             for (i, f) in enumerate(pc_def.pc)
                 f = table_by_region(f, satnum)
-                s = copy(f.X)
-                cap = copy(f.F)
-                if s[1] < 0
-                    s = s[2:end]
-                    cap = cap[2:end]
-                end
-                ix = unique(i -> cap[i], 1:length(cap))
-                s = s[ix]
-                cap = cap[ix]
+                s, cap = invertible_capillary_table(f)
                 if length(s) == 1
                     push!(s, s[end])
                     push!(cap, cap[end]+1.0)
